@@ -177,12 +177,17 @@ mark { background: none; color: inherit; font-style: italic; font-weight: 600; }
   border-top: 1px solid var(--rule);
 }
 .tabs a {
-  flex: 1; display: grid; place-items: center; text-decoration: none; color: var(--muted); position: relative;
-  font: 500 13px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase;
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  text-decoration: none; color: var(--muted); position: relative;
+  font: 500 11px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase;
 }
+.tabs svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.tabs svg .fill { fill: currentColor; stroke: none; }
+.tabs a[aria-current="page"] svg { color: var(--red); }
+.tabs a[aria-current="page"][data-tab="saved"] svg path { fill: currentColor; fill-opacity: .15; }
 .tabs a[aria-current="page"] { color: var(--ink); }
 .tabs a[aria-current="page"]::before { content: ""; position: absolute; top: -1px; left: 28%; right: 28%; height: 2px; background: var(--red); }
-.tabs .dot { position: absolute; top: 18px; right: calc(50% - 40px); width: 7px; height: 7px; border-radius: 50%; background: var(--red); }
+.tabs .dot { position: absolute; top: 8px; right: calc(50% - 17px); width: 8px; height: 8px; border-radius: 50%; background: var(--red); border: 1.5px solid var(--paper); }
 
 .noscript { padding: 80px 20px; text-align: center; }
 @media (min-width: 700px) { main { padding-top: 36px; } }
@@ -319,3 +324,11 @@ body.deck-open main { padding-bottom: 0; }
 @media (prefers-color-scheme: dark) {
   .btn.primary, .used-btn.on, .dbtn.know, .k-know { color: #16140F; }
 }
+
+/* ---------- section icons, flags, the bell before alerts are live ---------- */
+.hi { width: 15px; height: 15px; vertical-align: -2px; margin-right: 6px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.hi .fill { fill: currentColor; stroke: none; }
+.today-box .hi { width: 16px; height: 16px; }
+.flag { font-size: 1.05em; margin-right: 6px; line-height: 1; }
+.reg .flag { margin-right: 4px; font-size: 12px; }
+.bell.pending { opacity: .55; }

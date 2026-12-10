@@ -90,6 +90,9 @@
     share: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M6 12v7h12v-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     skip: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l7 6-7 6zM16 6v12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>',
     video: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 9.5v5l4.5-2.5z" fill="currentColor"/></svg>',
+    pen: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4.5l4 4L9 19H5v-4zM13.5 6.5l4 4"/></svg>',
+    talk: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14A1.5 1.5 0 0 1 20.5 7v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/></svg>',
+    target: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1.2" class="fill"/></svg>',
   };
   var toastTimer = null;
   function toast(msg) {
@@ -138,15 +141,15 @@
       + '<button class="star" type="button" data-fav="' + e.id + '" aria-pressed="' + fav + '" aria-label="Save to favourites">' + ICON.star + '</button></div>';
     h += '<div class="sound">' + playBtn(e.term, 'Hear ' + e.term) + '<span class="ipa">' + esc(e.ipa) + '</span>'
       + '<span class="pos">' + esc(e.pos) + '</span><span class="reg">' + esc(e.register) + '</span>'
-      + (e.region && e.region !== 'both' ? '<span class="reg region">' + (e.region === 'uk' ? 'British' : 'American') + '</span>' : '') + '</div>';
+      + (e.region && e.region !== 'both' ? '<span class="reg region">' + (e.region === 'uk' ? FLAG.uk + ' British' : FLAG.us + ' American') + '</span>' : '') + '</div>';
     if (e.say_note) h += '<p class="say-note">' + esc(e.say_note) + '</p>';
     h += '<p class="meaning">' + esc(e.meaning) + '</p>';
-    h += '<section class="sec"><h2>In writing</h2><p class="ex"><q>' + markTerm(e.write, e.term) + '</q></p></section>';
-    h += '<section class="sec"><h2>In speech</h2><p class="ex"><q>' + markTerm(e.speak, e.term) + '</q>' + playBtn(e.speak, 'Hear the sentence') + '</p>'
+    h += '<section class="sec"><h2>' + ICON.pen + 'In writing</h2><p class="ex"><q>' + markTerm(e.write, e.term) + '</q></p></section>';
+    h += '<section class="sec"><h2>' + ICON.talk + 'In speech</h2><p class="ex"><q>' + markTerm(e.speak, e.term) + '</q>' + playBtn(e.speak, 'Hear the sentence') + '</p>'
       + '<p class="wild"><a href="' + youglish(e.term) + '" target="_blank" rel="noopener">' + ICON.video + 'Hear it in real videos (' + (R() === 'uk' ? 'British' : 'American') + ' speakers)</a></p></section>';
     h += '<section class="sec"><h2>Goes with</h2><ul class="pairs">' + e.pairs.map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ul></section>';
     h += '<section class="sec confuse"><h2>Not to be confused with <span class="vs">' + esc(e.confuse.with) + '</span></h2><p>' + esc(e.confuse.note) + '</p></section>';
-    h += '<section class="today-box"><h2 class="kicker">Use it today</h2><p>' + esc(e.today) + '</p>'
+    h += '<section class="today-box"><h2 class="kicker"><span>' + ICON.target + 'Use it today</span></h2><p>' + esc(e.today) + '</p>'
       + '<button class="used-btn' + (used ? ' on' : '') + '" type="button" data-used="' + e.id + '" aria-pressed="' + !!used + '">' + ICON.check
       + '<span>' + (used ? 'Used it ' + esc(prettyDate(used)) : 'I used it') + '</span></button></section>';
     h += '<section class="sec mine"><h2>Your sentence</h2><textarea data-mine="' + e.id + '" rows="3" placeholder="Write your own sentence with ' + esc(e.term) + '…">' + esc(mine) + '</textarea><p class="saved-at" data-saved-for="' + e.id + '">' + (mine ? 'Saved on this phone.' : '') + '</p></section>';
@@ -170,11 +173,12 @@
       + '<div class="ends"><span>More common</span><span>Rarer</span></div></div>'
       + '<p class="scale-note">Level ' + E.toFixed(1) + ' of 7. Daily words come from around steps ' + w[0] + '&ndash;' + w[1] + ': words used about ' + txt.from + '&ndash;' + txt.to + ' times per million words of English.</p>';
   }
+  var FLAG = { us: '<span class="flag" aria-hidden="true">🇺🇸</span>', uk: '<span class="flag" aria-hidden="true">🇬🇧</span>' };
   function regionSwitch() {
     var r = R();
     return '<div class="seg" role="group" aria-label="Variety of English">'
-      + '<button type="button" data-region="us" aria-pressed="' + (r === 'us') + '">American</button>'
-      + '<button type="button" data-region="uk" aria-pressed="' + (r === 'uk') + '">British</button></div>';
+      + '<button type="button" data-region="us" aria-pressed="' + (r === 'us') + '">' + FLAG.us + 'American</button>'
+      + '<button type="button" data-region="uk" aria-pressed="' + (r === 'uk') + '">' + FLAG.uk + 'British</button></div>';
   }
 
   // ---------- views ----------
@@ -645,7 +649,21 @@
   // ---------- daily alert (Web Push; on iPhone it works from the Home Screen app) ----------
   fetch('push/deployed.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (p) {
     if (p && p.worker_url && p.vapid_public) { PUSH = p; bellSetup(); setTimeout(sendProfile, 1500); }
-  }).catch(function () {});
+    else bellPending();
+  }).catch(bellPending);
+
+  // the bell is always shown; until the alert service is live it explains that instead of offering a switch
+  function bellPending() {
+    var bell = document.getElementById('bell'), pop = document.getElementById('bell-pop');
+    bell.hidden = false; bell.className = 'bell pending'; bell.setAttribute('aria-label', 'Daily alert: not available yet');
+    bell.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (!pop.hidden) { pop.hidden = true; bell.setAttribute('aria-expanded', 'false'); return; }
+      pop.innerHTML = '<p class="bp-head">Daily alert: coming soon</p><p>The service that sends the 12:30 alert is still being set up. Once it is live, tap here to turn the alert on. Your daily word is ready in the app either way.</p>';
+      pop.hidden = false; bell.setAttribute('aria-expanded', 'true');
+    });
+    document.addEventListener('click', function (e) { if (!pop.hidden && !pop.contains(e.target) && !bell.contains(e.target)) { pop.hidden = true; bell.setAttribute('aria-expanded', 'false'); } });
+  }
 
   function bellSetup() {
     var bell = document.getElementById('bell'), pop = document.getElementById('bell-pop');
