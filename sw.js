@@ -3,10 +3,10 @@
 // never change under the same hash, so they are cache-first; other assets are cache-first, refreshed in the background.
 // The alert names YOUR word: the push only wakes the phone, and the word is chosen here with the same code the page uses
 // (assets/pick.js), from your level and history in IndexedDB. Your level never has to leave the phone for this.
-importScripts('assets/pick.js?v=10');
+importScripts('assets/pick.js?v=11');
 
-const CACHE = 'wotd-v10';
-const CORE = ['./', './index.html', './assets/style.css?v=10', './assets/app.js?v=10', './assets/pick.js?v=10', './words.json',
+const CACHE = 'wotd-v11';
+const CORE = ['./', './index.html', './assets/style.css?v=11', './assets/app.js?v=11', './assets/pick.js?v=11', './words.json',
   './calibration.json', './manifest.webmanifest',
   './assets/fonts/eb-garamond.woff2', './assets/fonts/eb-garamond-italic.woff2', './assets/fonts/eb-garamond-latin-ext.woff2'];
 

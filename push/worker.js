@@ -207,6 +207,55 @@ export default {
       await env.SUBS.put(`profile:${b.client}`, JSON.stringify(p));
       return json(env, { ok: true });
     }
+    // ---- Sync: lightweight cloud state so multiple devices share one experience ----
+    // POST /sync/link  { client }         -> returns { syncId } (creates or retrieves the sync code for this client)
+    // POST /sync/push  { syncId, state }  -> uploads the full app state
+    // GET  /sync/pull?id=XXXXXX           -> downloads the latest state
+    // POST /sync/join  { syncId, client } -> links another device to the same syncId
+    if (req.method === 'GET' && pathname === '/sync/pull') {
+      const id = new URL(req.url).searchParams.get('id');
+      if (!id || !/^[A-Z0-9]{6}$/.test(id)) return json(env, { error: 'bad sync id' }, 400);
+      const state = await env.SUBS.get(`sync:${id}`, 'json');
+      if (!state) return json(env, { error: 'not found' }, 404);
+      return json(env, { ok: true, state });
+    }
+    if (pathname === '/sync/link') {
+      const { client } = body || {};
+      if (!/^[a-z0-9]{8,40}$/.test(String(client))) return json(env, { error: 'bad client' }, 400);
+      // Check if this client already has a sync id
+      let syncId = await env.SUBS.get(`syncmap:${client}`);
+      if (syncId) return json(env, { ok: true, syncId });
+      // Generate a new 6-char code
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I to avoid confusion
+      for (let attempt = 0; attempt < 10; attempt++) {
+        syncId = '';
+        const bytes = crypto.getRandomValues(new Uint8Array(6));
+        for (let i = 0; i < 6; i++) syncId += chars[bytes[i] % chars.length];
+        if (!(await env.SUBS.get(`sync:${syncId}`))) break; // unique
+      }
+      await env.SUBS.put(`syncmap:${client}`, syncId);
+      await env.SUBS.put(`sync:${syncId}`, JSON.stringify({ updated: new Date().toISOString() }));
+      return json(env, { ok: true, syncId, created: true });
+    }
+    if (pathname === '/sync/join') {
+      const { syncId, client } = body || {};
+      if (!/^[A-Z0-9]{6}$/.test(String(syncId))) return json(env, { error: 'bad sync id' }, 400);
+      if (!/^[a-z0-9]{8,40}$/.test(String(client))) return json(env, { error: 'bad client' }, 400);
+      const existing = await env.SUBS.get(`sync:${syncId}`);
+      if (!existing) return json(env, { error: 'sync id not found' }, 404);
+      await env.SUBS.put(`syncmap:${client}`, syncId);
+      return json(env, { ok: true, syncId });
+    }
+    if (pathname === '/sync/push') {
+      const { syncId, state } = body || {};
+      if (!/^[A-Z0-9]{6}$/.test(String(syncId))) return json(env, { error: 'bad sync id' }, 400);
+      if (!state || typeof state !== 'object') return json(env, { error: 'bad state' }, 400);
+      // Size guard: max ~256 KB
+      const blob = JSON.stringify({ ...state, updated: new Date().toISOString() });
+      if (blob.length > 262144) return json(env, { error: 'state too large' }, 400);
+      await env.SUBS.put(`sync:${syncId}`, blob);
+      return json(env, { ok: true, updated: new Date().toISOString() });
+    }
     if (pathname === '/rate') {
       const { client, id, rating } = body || {};
       if (!/^[a-z0-9]{8,40}$/.test(String(client)) || !/^[a-z0-9-]{1,60}$/.test(String(id))) return json(env, { error: 'bad request' }, 400);

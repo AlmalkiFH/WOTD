@@ -308,6 +308,7 @@
   function kvSet(k, v) { return req(KV, 'readwrite', function (s) { return s.put(v, k); }); }
   function historyAll() { return req(H, 'readonly', function (s) { return s.getAll(); }).then(function (a) { return a || []; }); }
   function historyDelete(date) { return req(H, 'readwrite', function (s) { return s.delete(date); }); }
+  function historyAdd(entry) { return req(H, 'readwrite', function (s) { return s.put(entry); }); }
   // an entry as shown to a reader of American or British English (British spellings and overrides from the build)
   function view(e, region) {
     if (region !== 'uk' || !e || !e.uk) return e;
@@ -345,7 +346,7 @@
     effectiveEdge: effectiveEdge, deliveryPoint: deliveryPoint, windowFor: windowFor, windowText: windowText,
     coord: coord, migrate: migrate, updateLevel: updateLevel, relevel: relevel, setRating: setRating, weightOf: weightOf, regionOk: regionOk, findEntry: findEntry,
     pickFor: pickFor,
-    openDb: openDb, kvGet: kvGet, kvSet: kvSet, historyAll: historyAll, historyDelete: historyDelete, todayPick: todayPick, view: view,
+    openDb: openDb, kvGet: kvGet, kvSet: kvSet, historyAll: historyAll, historyAdd: historyAdd, historyDelete: historyDelete, todayPick: todayPick, view: view,
   };
   root.WOTD = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
