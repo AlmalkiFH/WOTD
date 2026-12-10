@@ -335,7 +335,7 @@
     h += '<section class="set"><h2>Daily alert</h2><p class="small">12:30 PM Riyadh time. Turn it on or off with the bell at the top.</p></section>';
     h += '<section class="set"><h2>On iPhone</h2><p class="small">Safari and the Home Screen app keep separate data, so use the one you take alerts in: the Home Screen app.</p></section>';
     h += '<p class="small muted">Your level, history, favourites and sentences are kept on this phone. Your level, ratings and requested words are also sent to the alert service, with no name attached, so new words can be written for your level.</p>';
-    h += '<p class="small muted credits">Word data: Open English WordNet (CC BY 4.0), wordfreq (CC BY-SA 4.0), NAWL and BSL by Browne &amp; Culligan (CC BY-SA 4.0), Wiktionary (CC BY-SA 4.0), ipa-dict (MIT), VarCon. Fonts: EB Garamond (OFL).</p>';
+    h += '<p class="small muted credits">Version ' + VERSION + '. Word data: Open English WordNet (CC BY 4.0), wordfreq (CC BY-SA 4.0), NAWL and BSL by Browne &amp; Culligan (CC BY-SA 4.0), Wiktionary (CC BY-SA 4.0), ipa-dict (MIT), VarCon. Fonts: EB Garamond (OFL).</p>';
     view.innerHTML = h;
   }
 
@@ -644,7 +644,17 @@
     if (window.console) console.error(err);
   });
 
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+  // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
+  var VERSION = '5 · 10 Dec 2026';
+  if ('serviceWorker' in navigator) {
+    var hadController = !!navigator.serviceWorker.controller, reloaded = false;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) reg.update().catch(function () {}); });
+    }).catch(function () {});
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (hadController && !reloaded && !T) { reloaded = true; location.reload(); }
+    });
+  }
 
   // ---------- daily alert (Web Push; on iPhone it works from the Home Screen app) ----------
   fetch('push/deployed.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (p) {

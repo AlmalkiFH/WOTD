@@ -2,10 +2,10 @@
 // words.json and pages are network-first (so new batches of words appear); assets are cache-first, refreshed in the background.
 // The alert names YOUR word: the push only wakes the phone, and the word is chosen here with the same code the page uses
 // (assets/pick.js), from your level and history in IndexedDB. Your level never has to leave the phone for this.
-importScripts('assets/pick.js?v=4');
+importScripts('assets/pick.js?v=5');
 
-const CACHE = 'wotd-v4';
-const CORE = ['./', './index.html', './assets/style.css?v=4', './assets/app.js?v=4', './assets/pick.js?v=4', './words.json',
+const CACHE = 'wotd-v5';
+const CORE = ['./', './index.html', './assets/style.css?v=5', './assets/app.js?v=5', './assets/pick.js?v=5', './words.json',
   './calibration.json', './manifest.webmanifest',
   './assets/fonts/eb-garamond.woff2', './assets/fonts/eb-garamond-italic.woff2', './assets/fonts/eb-garamond-latin-ext.woff2'];
 
@@ -22,7 +22,9 @@ self.addEventListener('fetch', e => {
   if (!new URL(req.url).pathname.startsWith(new URL(self.registration.scope).pathname)) return;
   const fresh = req.mode === 'navigate' || req.url.includes('.json');
   if (fresh) {
-    e.respondWith(fetch(req).then(r => {
+    // ask the server every time (GitHub Pages lets browsers keep pages for 10 minutes), so updates show at once
+    const live = req.mode === 'navigate' ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(req, { cache: 'no-cache' });
+    e.respondWith(live.then(r => {
       if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
       return r;
     }).catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('./index.html'))));
