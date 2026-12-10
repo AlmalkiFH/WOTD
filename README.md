@@ -8,14 +8,22 @@ Live at **https://almalkifh.github.io/WOTD/**. Add it to the iPhone Home Screen,
 | Part | File | What it does |
 | --- | --- | --- |
 | Word list (source) | `data/entries.json` | One object per day, in order. Edit here. |
-| Word list (built) | `words.json` | Made by `python3 tools/build.py`: checks fields and American spelling, adds word frequency, sets day 1. |
-| App | `index.html`, `assets/app.js`, `assets/style.css` | Today, Review (3/10/30 days), Saved, Archive. Favourites, sentences and ratings stay on the phone (`wotd:` keys). |
-| Offline + alert display | `sw.js` | Caches the app; shows the push alert and sends a delivery receipt. |
+| Word list (built) | `words.json` | Made by `python3 tools/build.py`: checks fields and American spelling, adds word-family frequency (`fz`) and band (1 common … 7 rare). |
+| Level test bank | `data/calibration.json` → `calibration.json` | ~100 headwords across the 7 bands, plus made-up words (checked ≥3 letters from any of the 250,000 most common English words). |
+| Shared logic | `assets/pick.js` | Used by the page **and** the service worker: the adaptive 20-card test, the level → daily-word window, the daily pick, rating drift, IndexedDB. |
+| App | `index.html`, `assets/app.js`, `assets/style.css` | Level test (swipe), Today, Review (3/10/30 days), Saved, Archive, Settings. Level and history in IndexedDB; favourites, sentences and ratings in localStorage (`wotd:` keys). |
+| Offline + alert display | `sw.js` | Caches the app. On the daily push it works out *your* word with `pick.js` and shows it, then sends a delivery receipt. |
 | Alert service | `push/worker.js`, `push/wrangler.toml` | Cloudflare Worker `wotd-alerts`, separate from the ChE Mētis one. Sends the day's word at 09:30 UTC, stores ratings. |
 | Deploy | `.github/workflows/deploy-alerts.yml` | Deploys the worker on changes to `push/`; first run creates the push keys and writes `push/deployed.json`. |
 | Status | `.github/workflows/alerts-status.yml` | Run by hand: subscribers, last day sent, receipts, ratings per entry. |
 
-The day's entry is `entries[(day - 1) mod count]`, where day 1 is `START` in `tools/build.py` (2026-12-10, Riyadh date). The app and the worker use the same rule, so they always agree. After the last entry the list starts again.
+## How the daily word is chosen
+
+- **Level test (20 cards, adaptive).** Right = I use it, up = I know it but don't use it, left = I don't know it. "Use" moves the next card one band rarer, "don't know" one band more common, "know" keeps the band, so most cards land near your edge. The edge is the average band after 4 warm-up cards; each made-up word claimed moves it half a band toward common words. On 4,000 simulated people the estimate lands within ±0.5 band about 89 % of the time (`node tools/tests/pick.test.js`).
+- **Daily pick (on the phone).** Words you marked "know it, don't use it" come first; then words in your edge band and one band rarer, in list order; every fourth day is a phrase. Words you've seen or said you use don't come back until everything else has been shown. Each day's pick is stored, so the page and the alert always agree.
+- **Drift.** Three "too easy" ratings out of four move the level one band rarer; three "too obscure", one band more common.
+- **Before the test** (or if skipped): list order, `entries[(day - 1) mod count]`, day 1 = `START` in `tools/build.py` (2026-12-10, Riyadh).
+- The alert service only wakes the phone at 12:30 Riyadh; it also stores the test result (`POST /profile`, no name or device id in `/status`) so new batches can be written for your level.
 
 ## Adding a batch of words
 
@@ -23,6 +31,6 @@ The day's entry is `entries[(day - 1) mod count]`, where day 1 is `START` in `to
 2. `pip install wordfreq && python3 tools/build.py`
 3. Commit `data/entries.json` and `words.json`. Never reorder or remove past entries: that would change which word belongs to which day.
 
-Word choice: roughly Zipf 2.5–4.0 on the wordfreq scale (about 0.3 to 10 uses per million words), kept only if a professional native speaker would use it in an email, a meeting or a conversation. About 70 % single words, 30 % phrases.
+Word choice: write each batch for the level in `/status` (`WOTD alerts status` workflow), mostly in the edge band and the one rarer; keep only words a professional native speaker would use in an email, a meeting or a conversation. About 70 % single words, 30 % phrases. The build prints how many words each band holds.
 
 Fonts: EB Garamond (SIL Open Font License, `assets/fonts/OFL-EB-Garamond.txt`).

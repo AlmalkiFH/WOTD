@@ -9,6 +9,7 @@
 //   POST /ack          body = { endpoint, day }              -> the phone's receipt: the alert reached it
 //   POST /test         body = { endpoint }                   -> a test alert to that phone (once per 5 min)
 //   POST /rate         body = { client, id, rating }         -> too easy / just right / too obscure, per entry
+//   POST /profile      body = { client, edge, window, ... }  -> the level from the 20-swipe test, for writing new batches
 //   GET  /status       -> subscribers, last day sent, delivery receipts, ratings
 // Only push-service hosts are accepted as endpoints, so the list cannot be abused to send requests elsewhere.
 
@@ -157,12 +158,28 @@ export default {
         const id = k.name.split(':')[1], r = k.metadata && k.metadata.r; if (!r) continue;
         ratings[id] = ratings[id] || { easy: 0, right: 0, obscure: 0 }; ratings[id][r] = (ratings[id][r] || 0) + 1;
       }
+      const profiles = [];
+      for (const k of await listAll(env, 'profile:')) { const p = await env.SUBS.get(k.name, 'json'); if (p) profiles.push(p); }
+      profiles.sort((a, b) => (a.received < b.received ? 1 : -1));
       return json(env, { subscribers: subs.length, lastday, sending: !!(await env.SUBS.get('job')), lastsend: await env.SUBS.get('lastsend', 'json'),
         delivery: { day: lastday, received: acks.length, first_received: acks[0] || null, last_received: acks[acks.length - 1] || null },
-        ratings });
+        ratings, profiles });
     }
     if (req.method !== 'POST') return json(env, { error: 'not found' }, 404);
     let body; try { body = await req.json(); } catch { return json(env, { error: 'bad json' }, 400); }
+    if (pathname === '/profile') {
+      const b = body || {}, words = a => (Array.isArray(a) ? a : []).filter(w => /^[a-z' -]{1,40}$/i.test(String(w))).slice(0, 25);
+      if (!/^[a-z0-9]{8,40}$/.test(String(b.client)) || typeof b.edge !== 'number' || b.edge < 1 || b.edge > 7) return json(env, { error: 'bad request' }, 400);
+      const p = {   // no client id is stored in the value, so /status (and the repo copy of it) carries no identifier
+        received: new Date().toISOString(), taken: String(b.at || '').slice(0, 30), edge: Math.round(b.edge * 100) / 100,
+        shift: Math.max(-2, Math.min(2, Number(b.shift) || 0)), window: (Array.isArray(b.window) ? b.window : []).slice(0, 2).map(Number),
+        fakesClaimed: Math.max(0, Math.min(2, Number(b.fakesClaimed) || 0)),
+        targetWords: words(b.targetWords), unknownWords: words(b.unknownWords), usedWords: words(b.usedWords),
+        answers: (Array.isArray(b.answers) ? b.answers : []).slice(0, 20).map(x => ({ w: String(x.w).slice(0, 40), band: Number(x.band) || null, a: String(x.a).slice(0, 10), fake: !!x.fake })),
+      };
+      await env.SUBS.put(`profile:${b.client}`, JSON.stringify(p));
+      return json(env, { ok: true });
+    }
     if (pathname === '/rate') {
       const { client, id, rating } = body || {};
       if (!/^[a-z0-9]{8,40}$/.test(String(client)) || !/^[a-z0-9-]{1,60}$/.test(String(id))) return json(env, { error: 'bad request' }, 400);

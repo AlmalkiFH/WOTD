@@ -1,7 +1,12 @@
 // WOTD service worker: works offline after the first visit, and shows the daily alert.
 // words.json and pages are network-first (so new batches of words appear); assets are cache-first, refreshed in the background.
-const CACHE = 'wotd-v1';
-const CORE = ['./', './index.html', './assets/style.css?v=1', './assets/app.js?v=1', './words.json', './manifest.webmanifest',
+// The alert names YOUR word: the push only wakes the phone, and the word is chosen here with the same code the page uses
+// (assets/pick.js), from your level and history in IndexedDB. Your level never has to leave the phone for this.
+importScripts('assets/pick.js?v=2');
+
+const CACHE = 'wotd-v2';
+const CORE = ['./', './index.html', './assets/style.css?v=2', './assets/app.js?v=2', './assets/pick.js?v=2', './words.json',
+  './calibration.json', './manifest.webmanifest',
   './assets/fonts/eb-garamond.woff2', './assets/fonts/eb-garamond-italic.woff2', './assets/fonts/eb-garamond-latin-ext.woff2'];
 
 self.addEventListener('install', e => {
@@ -32,14 +37,26 @@ self.addEventListener('fetch', e => {
   }
 });
 
-// Daily alert: title = the word, body = its meaning. Tapping opens today's entry.
+// The word list: fresh from the site if reachable (a new batch may have landed), otherwise the cached copy.
+function wordsJson() {
+  return fetch('./words.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .catch(() => caches.match('./words.json', { ignoreSearch: true }).then(r => r ? r.json() : Promise.reject(new Error('no words'))));
+}
+
+// Daily alert: title = your word, body = its meaning. Tapping opens today's entry.
 // After showing it, the phone sends a receipt so the alert service can confirm delivery.
 self.addEventListener('push', e => {
-  let d = {}; try { d = e.data ? e.data.json() : {}; } catch (_) { d = { body: e.data && e.data.text() }; }
-  const shown = self.registration.showNotification(d.title || 'WOTD', {
-    body: d.body || 'Your word for today is ready.', icon: 'assets/icon-192.png', badge: 'assets/icon-192.png',
-    tag: d.day ? 'wotd-' + d.day : 'wotd', data: { url: d.url || './#/today' },
-  });
+  let d = {}; try { d = e.data ? e.data.json() : {}; } catch (_) { d = {}; }
+  const daily = !!d.day;                        // the test alert has no day and is shown as sent
+  const shown = (daily ? wordsJson().then(words => WOTD.todayPick(words).then(rec => {
+    const entry = words.entries.find(x => x.id === rec.id);
+    if (!entry) throw new Error('unknown entry');
+    return { title: entry.term, body: entry.meaning };
+  })).catch(() => ({ title: 'WOTD', body: 'Your word for today is ready.' })) : Promise.resolve({ title: d.title || 'WOTD', body: d.body || '' }))
+    .then(n => self.registration.showNotification(n.title, {
+      body: n.body, icon: 'assets/icon-192.png', badge: 'assets/icon-192.png',
+      tag: daily ? 'wotd-' + d.day : 'wotd-test', data: { url: d.url || './#/today' },
+    }));
   const receipt = shown.then(() => d.ack && d.day ? self.registration.pushManager.getSubscription() : null)
     .then(s => s && fetch(d.ack, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ endpoint: s.endpoint, day: d.day }) }))
