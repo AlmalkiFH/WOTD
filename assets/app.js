@@ -35,8 +35,24 @@
   function lastRec(id) { var best = null; S.history.forEach(function (h) { if (h.id === id && (!best || h.date > best.date)) best = h; }); return best; }
   function reload() {
     return Promise.all([P.kvGet('profile'), P.historyAll(), P.kvGet('settings')]).then(function (r) {
-      S.profile = r[0] ? P.migrate(r[0]) : null; S.history = r[1]; S.settings = r[2] || { region: 'us' };
+      S.profile = r[0] || null; S.history = r[1]; S.settings = r[2] || { region: 'us' };
+      if (S.profile && S.profile.theta0 == null) { if (DATA) return upgradeProfile(); }
+      else if (S.profile) P.migrate(S.profile);
     });
+  }
+  // Profiles from before version 6 kept a running level, which a rating tapped on and off could push again and again.
+  // Rebuild it once from the test result plus the ratings shown on this phone (one per word), then save.
+  function upgradeProfile() {
+    var p = S.profile, rated = [];
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('wotd:r:') === 0) { var v = JSON.parse(localStorage.getItem(k)); if (v) rated.push({ id: k.slice(7), r: v }); }
+      }
+    } catch (_) {}
+    p.theta0 = p.edge != null ? p.edge : (p.theta != null ? p.theta : 4); p.sigma0 = 0.6; p.rated = rated;
+    P.relevel(p, DATA);
+    return P.kvSet('profile', p);
   }
   function ensureToday() { return P.todayPick(DATA).then(function (rec) { return reload().then(function () { return rec; }); }); }
   function saveProfile() { return P.kvSet('profile', S.profile).then(reload).then(sendProfile); }
@@ -561,7 +577,7 @@
   function skip(id, why, isToday) {
     var p = S.profile; if (!p) return;
     p.skipped = (p.skipped || []).filter(function (x) { return x !== id; }).concat([id]);
-    if (why === 'know') P.updateLevel(p, byId(id), 'easy');          // "I already use it" counts as "too easy"
+    if (why === 'know') P.setRating(p, DATA, id, 'easy');            // "I already use it" counts as "too easy"
     P.kvSet('profile', p).then(function () { return isToday ? P.historyDelete(today()) : null; }).then(reload).then(function () {
       sendProfile();
       if (isToday) { toast('Skipped. Here’s another word for today.'); route(); }
@@ -601,12 +617,15 @@
     [].forEach.call(t.parentNode.children, function (b) { b.setAttribute('aria-pressed', String(b.dataset.rate === now)); });
     if (PUSH && PUSH.worker_url) fetch(PUSH.worker_url.replace(/\/$/, '') + '/rate', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ client: clientId(), id: eid, rating: now || 'none' }) }).catch(function () {});
-    if (!now || was || !S.profile) return;        // only a word's first rating tunes the level
+    if (!S.profile) return;
+    // one rating per word counts: setting, changing or removing it recomputes the level from the start
     var before = P.effectiveEdge(S.profile);
-    P.updateLevel(S.profile, byId(eid), now);
+    P.setRating(S.profile, DATA, eid, now);
     var after = P.effectiveEdge(S.profile);
     saveProfile().then(function () {
-      if (Math.abs(after - before) >= 0.05) toast('Level ' + (after > before ? 'up' : 'down') + ' to ' + after.toFixed(1) + ' from your rating. It shapes tomorrow’s word.');
+      if (Math.abs(after - before) < 0.05) return;
+      toast(now ? 'Level ' + (after > before ? 'up' : 'down') + ' to ' + after.toFixed(1) + ' from your rating. It shapes tomorrow’s word.'
+                : 'Rating removed. Level back to ' + after.toFixed(1) + '.');
     });
   }
   view.addEventListener('input', function (ev) {
@@ -638,14 +657,17 @@
   document.addEventListener('visibilitychange', function () { if (!document.hidden && DATA) refresh(); });
 
   Promise.all([fetch('words.json', { cache: 'no-cache' }).then(function (r) { return r.json(); }), reload()]).then(function (r) {
-    DATA = r[0]; shownDate = today(); topDate(); route();
+    DATA = r[0];
+    return (S.profile && S.profile.theta0 == null) ? upgradeProfile() : null;
+  }).then(function () {
+    shownDate = today(); topDate(); route();
   }).catch(function (err) {
     view.innerHTML = '<p class="empty">Could not load the words. Check your connection and reopen WOTD.</p>';
     if (window.console) console.error(err);
   });
 
   // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '5 · 10 Dec 2026';
+  var VERSION = '6 · 10 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {

@@ -89,7 +89,8 @@
     var edge = clamp(mean - 0.5 * claimed.length, 1, BANDS);
     function pick(a, key) { return real.filter(function (t) { return t.a === a; }).map(function (t) { return t[key]; }).filter(Boolean); }
     return {
-      v: 3, at: new Date().toISOString(), edge: Math.round(edge * 100) / 100, theta: Math.round(edge * 100) / 100, sigma: 0.6,
+      v: 4, at: new Date().toISOString(), edge: Math.round(edge * 100) / 100, theta: Math.round(edge * 100) / 100, sigma: 0.6,
+      theta0: Math.round(edge * 100) / 100, sigma0: 0.6, rated: [],
       answers: state.trials.map(function (t) { return { w: t.w, band: t.band, a: t.a, fake: t.fake || undefined }; }),
       fakes: fakes.map(function (t) { return { w: t.w, a: t.a }; }), fakesClaimed: claimed.length,
       used: pick('use', 'id'), targets: pick('know', 'id'),
@@ -102,7 +103,27 @@
   function coord(e) { return e.level != null ? e.level : e.fz != null ? (4.6 - e.fz) / 0.4 : null; }
   function migrate(p) {
     if (p && p.theta == null) { p.theta = clamp((p.edge || 4) + (p.shift || 0), 1, BANDS); p.sigma = 0.6; }
+    // the level is always worked out again from its starting point plus your ratings (one per word), so taking a
+    // rating off, putting it back or changing it can never count a word twice
+    if (p && p.theta0 == null) { p.theta0 = p.theta; p.sigma0 = p.sigma || 0.6; p.rated = []; }
     return p;
+  }
+  function relevel(profile, words) {
+    var p = migrate(profile), byId = {}, tmp = { theta: p.theta0, sigma: p.sigma0 };
+    words.entries.forEach(function (e) { byId[e.id] = e; });
+    (p.rated || []).forEach(function (x) { if (byId[x.id]) updateLevel(tmp, byId[x.id], x.r); });
+    p.theta = tmp.theta; p.sigma = tmp.sigma; p.ratings = (p.rated || []).length;
+    return p;
+  }
+  // set (or, with r = null, remove) your rating of one word, then recompute the level
+  function setRating(profile, words, id, r) {
+    var p = migrate(profile), list = (p.rated || []).slice(), i = -1;
+    for (var k = 0; k < list.length; k++) if (list[k].id === id) i = k;
+    if (!r) { if (i >= 0) list.splice(i, 1); }
+    else if (i >= 0) list[i] = { id: id, r: r };       // a changed rating keeps its place in the order
+    else list.push({ id: id, r: r });
+    p.rated = list;
+    return relevel(p, words);
   }
   function effectiveEdge(profile) { return clamp(migrate(profile).theta, 1, BANDS); }
   function deliveryPoint(profile) { return clamp(effectiveEdge(profile) + 0.5, 1, BANDS); }
@@ -272,7 +293,7 @@
     testStart: testStart, testBand: testBand, testNextCard: testNextCard, testAnswer: testAnswer, testUndo: testUndo,
     testDone: testDone, testResult: testResult,
     effectiveEdge: effectiveEdge, deliveryPoint: deliveryPoint, windowFor: windowFor, windowText: windowText,
-    coord: coord, migrate: migrate, updateLevel: updateLevel, weightOf: weightOf, regionOk: regionOk, findEntry: findEntry,
+    coord: coord, migrate: migrate, updateLevel: updateLevel, relevel: relevel, setRating: setRating, weightOf: weightOf, regionOk: regionOk, findEntry: findEntry,
     pickFor: pickFor,
     openDb: openDb, kvGet: kvGet, kvSet: kvSet, historyAll: historyAll, historyDelete: historyDelete, todayPick: todayPick, view: view,
   };

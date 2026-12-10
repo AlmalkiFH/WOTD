@@ -120,3 +120,18 @@ assert.strictEqual(W.migrate({ edge: 4.5, shift: 1 }).theta, 5.5);
 assert.deepStrictEqual(W.windowFor({ theta: 4.0 }), [4, 5]);
 assert.strictEqual(W.riyadhDate(Date.UTC(2026, 11, 10, 21, 30)), '2026-12-11');
 console.log('list order before the test, old-profile migration, Riyadh dates: OK');
+{ // toggling a rating on and off, or changing it, never counts a word twice
+  const fresh = () => W.migrate({ at: 't', theta: 4.0, sigma: 0.6, theta0: 4.0, sigma0: 0.6, rated: [] });
+  const once = W.setRating(fresh(), words, 'corroborate', 'obscure').theta;
+  const p = fresh();
+  for (let i = 0; i < 10; i++) { W.setRating(p, words, 'corroborate', 'obscure'); W.setRating(p, words, 'corroborate', null); }
+  assert.strictEqual(p.theta, 4.0, 'ten on/off cycles leave the level where it started');
+  W.setRating(p, words, 'corroborate', 'obscure');
+  assert.strictEqual(p.theta, once, 'on again = counted once');
+  W.setRating(p, words, 'corroborate', 'right'); W.setRating(p, words, 'corroborate', 'obscure');
+  assert.strictEqual(p.theta, once, 'changing and changing back = counted once');
+  assert.strictEqual(p.ratings, 1);
+  const old = W.migrate({ edge: 4.2, theta: 4.6, sigma: 0.4 });     // a profile from before this fix keeps its level
+  assert.strictEqual(old.theta0, 4.6); assert.deepStrictEqual(old.rated, []);
+  console.log(`ratings toggled on/off 10 times: level unchanged (4.0); on once: ${once}; changed and back: same; old profiles keep their level: OK`);
+}
