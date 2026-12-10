@@ -1,7 +1,7 @@
 {
-  "name": "WOTD",
-  "short_name": "WOTD",
-  "description": "One well-chosen English word or phrase a day, with what you need to use it.",
+  "name": "Aptly",
+  "short_name": "Aptly",
+  "description": "One well-chosen English word a day, with what you need to use it.",
   "id": "./",
   "start_url": "./#/today",
   "scope": "./",

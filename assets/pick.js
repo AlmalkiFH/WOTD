@@ -1,4 +1,4 @@
-/* WOTD shared logic, loaded by the page (index.html) and by the service worker (sw.js), so both always choose the
+/* Aptly shared logic, loaded by the page (index.html) and by the service worker (sw.js), so both always choose the
    same word. Pure functions first (testable in Node), then a small IndexedDB layer that both can open.
 
    Bands: 1 = most common ... 7 = rarest, each 0.4 Zipf wide (x2.5 in frequency); see tools/freq.py.

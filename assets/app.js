@@ -1,4 +1,4 @@
-/* WOTD: one word or phrase a day, chosen for active use in writing and speech.
+/* Aptly: one word or phrase a day, chosen for active use in writing and speech.
    The day's word is chosen on this phone (assets/pick.js) from your level, your history and your variety of English
    (American or British), all kept in IndexedDB so the service worker can name the same word in the 12:30 alert.
    Small things (favourites, your sentences, ratings, words you've used, alert state) are kept in localStorage under
@@ -226,7 +226,7 @@
       + '<div class="labels">' + CELLS.map(function (n) { return '<span>' + n + '</span>'; }).join('') + '</div></div>'
       + '<p class="scale-note">Daily words: ' + (daily.indexOf('beyond') >= 0 ? 'rarer than the C2 word lists' : daily + ' level')
       + ', used about ' + txt.from + '&ndash;' + txt.to + ' times per million words of English.</p>'
-      + (below ? '<p class="small">WOTD’s word list starts at about ' + P.wordLevel(easiest, DATA.scale) + ', so for now your words will be harder than this.</p>' : '');
+      + (below ? '<p class="small">Aptly’s word list starts at about ' + P.wordLevel(easiest, DATA.scale) + ', so for now your words will be harder than this.</p>' : '');
   }
   var FLAG = { us: '<span class="flag" aria-hidden="true">🇺🇸</span>', uk: '<span class="flag" aria-hidden="true">🇬🇧</span>' };
   function regionSwitch() {
@@ -396,7 +396,7 @@
       h += '<p>You haven’t taken the level test yet, so daily words follow the default order.</p><p><a class="btn primary" href="#/level">Take the 20-swipe test</a></p>';
     }
     h += '</section>';
-    h += '<section class="set"><h2>Add a word</h2><p class="small">Met a word you want to own? Add it. If it’s already in WOTD it becomes your next word; if not, it is written up in the next daily top-up.</p>'
+    h += '<section class="set"><h2>Add a word</h2><p class="small">Met a word you want to own? Add it. If it’s already in Aptly it becomes your next word; if not, it is written up in the next daily top-up.</p>'
       + '<form class="addw" id="addw"><input type="text" id="addw-in" maxlength="40" placeholder="e.g. perfunctory" autocomplete="off" autocapitalize="none" aria-label="Word or phrase to add"><button class="btn primary" type="submit">Add</button></form>'
       + requestsHTML() + '</section>';
     var nSeen = S.history.length, nUsed = Object.keys(usedIt()).length, nFav = store.get('favs', []).length;
@@ -413,7 +413,7 @@
   function vLevelIntro() {
     var redo = !!S.profile;
     view.innerHTML = '<div class="intro">'
-      + '<p class="kicker"><span>' + (redo ? 'Redo your level' : 'Welcome to WOTD') + '</span></p>'
+      + '<p class="kicker"><span>' + (redo ? 'Redo your level' : 'Welcome to Aptly') + '</span></p>'
       + '<h1 class="page-title">Find your level</h1>'
       + '<p class="lede">20 words, one at a time, with no meanings. Say how well you know each one. The cards adapt as you go, so most of them land near your edge: the words worth learning next.</p>'
       + '<p class="small"><b>Your English:</b></p>' + regionSwitch()
@@ -549,7 +549,7 @@
     var gear = document.getElementById('gear'); if (gear) gear.classList.toggle('on', cur === 'settings');
     window.scrollTo(0, 0);
     Promise.resolve(p).then(function () { if (my === routeSeq) paintDot(); }).catch(function (err) {
-      if (my === routeSeq) view.innerHTML = '<p class="empty">Something went wrong loading this page. Close WOTD and open it again.</p>';
+      if (my === routeSeq) view.innerHTML = '<p class="empty">Something went wrong loading this page. Close Aptly and open it again.</p>';
       if (window.console) console.error(err);
     });
   }
@@ -666,14 +666,15 @@
         }
         var top = 190, bottom = H - 170, h = block(false, 0);
         block(true, top + Math.max(0, (bottom - top - h) / 2));
-        x.font = '600 44px ' + serif; x.fillStyle = '#1E1A14'; x.fillText('WOTD', M, H - 90);
+        x.font = '600 44px ' + serif; x.fillStyle = '#1E1A14'; x.fillText('Aptly', M, H - 90);
+        var aw = x.measureText('Aptly').width; x.fillStyle = '#8E2B1F'; x.fillText('.', M + aw, H - 90); x.fillStyle = '#1E1A14';
         x.font = '30px -apple-system, "Segoe UI", Roboto, Arial, sans-serif'; x.fillStyle = '#786E5B';
         var site = location.host + location.pathname.replace(/index\.html$/, '').replace(/\/$/, '');
         x.textAlign = 'right'; x.fillText(site, W - M, H - 92); x.textAlign = 'left';
         return new Promise(function (ok) { c.toBlob(ok, 'image/png'); });
       }).then(function (blob) {
         if (!blob) return null;
-        CARDS[key] = new File([blob], e.term.replace(/[^a-z0-9]+/gi, '-').toLowerCase() + '-wotd.png', { type: 'image/png' });
+        CARDS[key] = new File([blob], e.term.replace(/[^a-z0-9]+/gi, '-').toLowerCase() + '-aptly.png', { type: 'image/png' });
         return CARDS[key];
       }).catch(function () { return null; });
   }
@@ -724,7 +725,7 @@
     save.then(reload).then(function () {
       sendProfile();
       var seen = e && S.history.some(function (h) { return h.id === e.id; });
-      toast(!e ? 'Added. It will be written up in the next daily top-up, then come as a daily word.' : seen ? 'You’ve had that one already; it’s in your Archive.' : 'It’s in WOTD: it will be your next daily word.');
+      toast(!e ? 'Added. It will be written up in the next daily top-up, then come as a daily word.' : seen ? 'You’ve had that one already; it’s in your Archive.' : 'It’s in Aptly: it will be your next daily word.');
       vSettings();
     });
   }
@@ -802,12 +803,12 @@
   }).then(function () {
     shownDate = today(); topDate(); route();
   }).catch(function (err) {
-    view.innerHTML = '<p class="empty">Could not load the words. Check your connection and reopen WOTD.</p>';
+    view.innerHTML = '<p class="empty">Could not load the words. Check your connection and reopen Aptly.</p>';
     if (window.console) console.error(err);
   });
 
   // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '9 · 10 Dec 2026';
+  var VERSION = '10 · 10 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
@@ -861,8 +862,8 @@
     document.addEventListener('click', function (e) { if (!pop.hidden && !pop.contains(e.target) && !bell.contains(e.target)) close(); });
     function menu() {
       var st = state();
-      if (st === 'install') return open('<p class="bp-head">Daily alert</p><p>On iPhone, alerts work from the Home Screen app. Tap <b>Share</b>, then <b>Add to Home Screen</b>, and open WOTD from there.</p>');
-      if (st === 'blocked') return open('<p class="bp-head">Alerts are blocked</p><p>Allow notifications for WOTD in your phone settings, then tap the bell again.</p>');
+      if (st === 'install') return open('<p class="bp-head">Daily alert</p><p>On iPhone, alerts work from the Home Screen app. Tap <b>Share</b>, then <b>Add to Home Screen</b>, and open Aptly from there.</p>');
+      if (st === 'blocked') return open('<p class="bp-head">Alerts are blocked</p><p>Allow notifications for Aptly in your phone settings, then tap the bell again.</p>');
       if (st === 'off') return open('<p class="bp-head">Daily alert</p><p>Get the day\'s word at 12:30 PM Riyadh time. Nothing else, and you can turn it off here any time.</p><p class="bp-acts"><button class="btn primary" type="button" data-a="on">Turn on</button></p>');
       open('<p class="bp-head">Daily alert is on</p><p>The day\'s word arrives at 12:30 PM Riyadh time.</p><p class="bp-acts"><button class="btn" type="button" data-a="test">Send a test</button><button class="btn" type="button" data-a="off">Turn off</button></p>');
     }

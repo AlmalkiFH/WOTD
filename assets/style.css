@@ -1,4 +1,4 @@
-/* WOTD: a dictionary page for one word a day. Sister to ChE Mētis's textbook design: EB Garamond, paper and ink,
+/* Aptly: one well-chosen word a day, with what you need to use it. EB Garamond, paper and ink,
    one red rubric accent. Phone first. */
 @font-face { font-family: "EB Garamond"; src: url(fonts/eb-garamond.woff2) format("woff2"); font-weight: 400 800; font-style: normal; font-display: swap; }
 @font-face { font-family: "EB Garamond"; src: url(fonts/eb-garamond-italic.woff2) format("woff2"); font-weight: 400 800; font-style: italic; font-display: swap; }
@@ -43,7 +43,8 @@ a { color: var(--red); text-underline-offset: 2px; }
   -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--rule);
 }
-.mark { font-weight: 600; font-size: 20px; letter-spacing: .16em; color: var(--ink); text-decoration: none; }
+.mark { font-weight: 600; font-size: 20px; letter-spacing: -.02em; color: var(--ink); text-decoration: none; }
+.dot-mark { color: var(--red); }
 .top-date { flex: 1; text-align: right; color: var(--muted); font-size: 16px; font-style: italic; }
 .bell {
   width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--rule); background: transparent;
@@ -335,3 +336,79 @@ body.deck-open main { padding-bottom: 0; }
 .flag { font-size: 1.05em; margin-right: 6px; line-height: 1; }
 .reg .flag { margin-right: 4px; font-size: 12px; }
 .bell.pending { opacity: .55; }
+
+/* ---------- animations & transitions ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  /* page transitions: content fades up on route change */
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  main > * { animation: fadeUp .28s ease-out both; }
+
+  /* the headword slides in slightly from the left */
+  @keyframes slideIn { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
+  .headword h1 { animation: slideIn .32s ease-out both; animation-delay: .06s; }
+
+  /* star button: gentle bounce when pressed */
+  @keyframes starPop { 0% { transform: scale(1); } 40% { transform: scale(1.25); } 100% { transform: scale(1); } }
+  .star[aria-pressed="true"] { animation: starPop .3s ease-out; }
+
+  /* used-it button: subtle pulse on toggle */
+  @keyframes usedPop { 0% { transform: scale(1); } 50% { transform: scale(1.1); } 100% { transform: scale(1); } }
+  .used-btn.on { animation: usedPop .25s ease-out; }
+
+  /* toast: slide up with spring feel */
+  .toast { transition: opacity .25s cubic-bezier(.4, 0, .2, 1), transform .3s cubic-bezier(.34, 1.56, .64, 1); }
+
+  /* tab switch: active indicator fades in */
+  .tabs a[aria-current="page"]::before { animation: fadeUp .2s ease-out; }
+
+  /* review card enter */
+  .card { animation: fadeUp .24s ease-out both; }
+  .card:nth-child(2) { animation-delay: .06s; }
+
+  /* bell pop: scale from top-right */
+  @keyframes popIn { from { opacity: 0; transform: scale(.92) translateY(-6px); } to { opacity: 1; transform: none; } }
+  .bell-pop:not([hidden]) { animation: popIn .2s ease-out; transform-origin: top right; }
+
+  /* list items stagger */
+  .list li { animation: fadeUp .22s ease-out both; }
+  .list li:nth-child(1) { animation-delay: .02s; }
+  .list li:nth-child(2) { animation-delay: .04s; }
+  .list li:nth-child(3) { animation-delay: .06s; }
+  .list li:nth-child(4) { animation-delay: .08s; }
+  .list li:nth-child(5) { animation-delay: .10s; }
+  .list li:nth-child(n+6) { animation-delay: .12s; }
+
+  /* level test: swipe card has smooth drag via JS; stamp fades in */
+  .stamp { transition: opacity .15s ease-out; }
+
+  /* progress bar: smooth fill */
+  .progress span { transition: width .35s cubic-bezier(.4, 0, .2, 1); }
+
+  /* rating buttons: press state */
+  .rate button { transition: background .15s, color .15s; }
+
+  /* section reveals */
+  .sec { animation: fadeUp .26s ease-out both; }
+  .sec:nth-of-type(1) { animation-delay: .08s; }
+  .sec:nth-of-type(2) { animation-delay: .12s; }
+  .sec:nth-of-type(3) { animation-delay: .16s; }
+  .sec:nth-of-type(4) { animation-delay: .20s; }
+
+  /* pairs pills: subtle entrance */
+  .pairs li { animation: fadeUp .2s ease-out both; }
+  .pairs li:nth-child(1) { animation-delay: .14s; }
+  .pairs li:nth-child(2) { animation-delay: .18s; }
+  .pairs li:nth-child(3) { animation-delay: .22s; }
+
+  /* skip menu: expand in */
+  .skip-menu { animation: popIn .2s ease-out; transform-origin: top left; }
+
+  /* buttons: hover/active feedback */
+  .btn { transition: background .15s, border-color .15s, transform .1s; }
+  .btn:active { transform: scale(.97); }
+  .link { transition: color .15s; }
+
+  /* gear and bell: gentle rotate on tap */
+  .gear:active svg { transition: transform .2s; transform: rotate(30deg); }
+  .bell:active svg { transition: transform .15s; transform: rotate(12deg); }
+}
