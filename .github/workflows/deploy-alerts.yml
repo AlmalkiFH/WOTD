@@ -1,0 +1,71 @@
+name: Deploy WOTD alerts
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["push/worker.js", "push/wrangler.toml", ".github/workflows/deploy-alerts.yml"]
+permissions:
+  contents: write
+concurrency: deploy-alerts
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Check secrets
+        run: |
+          [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || { echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets"; exit 1; }
+      - name: Install wrangler
+        run: npm i -g wrangler@4
+      - name: Find the workers.dev subdomain
+        run: |
+          API=https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID
+          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          SUB=$(curl -s -H "$AUTH" $API/workers/subdomain | jq -r '.result.subdomain // empty')
+          if [ -z "$SUB" ]; then
+            SUB="wotd-$(echo $CLOUDFLARE_ACCOUNT_ID | cut -c1-6)"
+            curl -s -X PUT -H "$AUTH" -H "Content-Type: application/json" -d "{\"subdomain\":\"$SUB\"}" $API/workers/subdomain | jq -c '.success, .errors'
+          fi
+          echo "SUBDOMAIN=$SUB" >> $GITHUB_ENV
+          sed -i "s|__ALERTS_URL__|https://wotd-alerts.$SUB.workers.dev|" push/wrangler.toml
+      - name: Ensure KV namespace (separate from ChE Mētis)
+        run: |
+          API=https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces
+          AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          ID=$(curl -s -H "$AUTH" "$API?per_page=100" | jq -r '.result[] | select(.title=="wotd-subs") | .id' | head -1)
+          if [ -z "$ID" ]; then
+            ID=$(curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -d '{"title":"wotd-subs"}' $API | jq -r '.result.id')
+          fi
+          [ -n "$ID" ] && [ "$ID" != null ] || { echo "::error::could not create KV namespace"; exit 1; }
+          sed -i "s/__KV_ID__/$ID/" push/wrangler.toml
+      - name: Deploy worker
+        working-directory: push
+        run: wrangler deploy
+      - name: Set push keys (first deploy only)
+        working-directory: push
+        run: |
+          if [ -f deployed.json ] && [ "$(jq -r .vapid_public deployed.json)" != "" ]; then echo "keys already set"; exit 0; fi
+          node -e '
+            const c=require("crypto"); const k=c.generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+            const j=k.privateKey.export({format:"jwk"}); const b=s=>Buffer.from(s,"base64url");
+            const pub=Buffer.concat([Buffer.from([4]),b(j.x),b(j.y)]).toString("base64url");
+            require("fs").writeFileSync("/tmp/pub",pub); require("fs").writeFileSync("/tmp/priv",j.d);'
+          cat /tmp/pub | wrangler secret put VAPID_PUBLIC
+          cat /tmp/priv | wrangler secret put VAPID_PRIVATE
+          echo "https://almalkifh.github.io/WOTD/" | wrangler secret put VAPID_SUBJECT
+          rm /tmp/priv
+          jq -n --arg u "https://wotd-alerts.$SUBDOMAIN.workers.dev" --arg k "$(cat /tmp/pub)" '{worker_url:$u, vapid_public:$k}' > deployed.json
+      - name: Record deployment (the site reads push/deployed.json to show the bell)
+        run: |
+          git config user.name "github-actions[bot]"; git config user.email "41898+github-actions[bot]@users.noreply.github.com"
+          git checkout -- push/wrangler.toml
+          git add push/deployed.json && git commit -m "Record WOTD alerts deployment" && git push || echo "nothing to record"
+      - name: Smoke test (a new workers.dev address can take a few minutes)
+        continue-on-error: true
+        run: |
+          sleep 10; U=$(jq -r .worker_url push/deployed.json); curl -s --retry 5 --retry-delay 5 "$U/status"; echo

@@ -1,0 +1,16 @@
+name = "wotd-alerts"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+SITE = "https://almalkifh.github.io/WOTD"
+ALERTS_URL = "__ALERTS_URL__"
+
+# 12:30 PM Riyadh = 09:30 UTC. The first run sends; the runs after it finish any remaining batches or retry.
+[triggers]
+crons = ["30,35,40,45,50,55 9 * * *"]
+
+[[kv_namespaces]]
+binding = "SUBS"
+id = "__KV_ID__"
