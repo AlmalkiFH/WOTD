@@ -240,7 +240,7 @@
   function vToday() {
     return ensureToday().then(function (rec) {
       var id = (byId(rec.id) || P.entryForDay(DATA, rec.day)).id;
-      return need([id]).then(function () { view.innerHTML = entryHTML(F(id), rec, { isToday: true }); });
+      return need([id]).then(function () { view.innerHTML = entryHTML(F(id), rec, { isToday: true }); cardImage(id); });
     });
   }
   function vWord(id) {
@@ -248,6 +248,7 @@
     var back = sessionStorage.getItem('wotd-back') || '#/archive';
     return need([id]).then(function () {
       view.innerHTML = entryHTML(F(id), lastRec(id), { back: back, label: e.kind === 'phrase' ? 'Phrase' : 'Word' });
+      cardImage(id);
     });
   }
   function reviewItems() {
@@ -611,8 +612,86 @@
     btn.querySelector('span').textContent = u[id] ? 'Used it ' + prettyDate(u[id]) : 'I used it';
     if (u[id]) toast('Nice. That’s ' + Object.keys(u).length + (Object.keys(u).length === 1 ? ' word' : ' words') + ' you’ve put to use. It leaves the review list.');
   }
+  // ---------- share as a picture ----------
+  // A 1080 x 1350 card (fits Instagram, WhatsApp and LinkedIn): the word, pronunciation, meaning and one example.
+  // It is drawn as soon as an entry is shown, so tapping Share can hand the picture over at once (iPhones only allow
+  // sharing files straight after a tap).
+  var CARDS = {};
+  function wrap(ctx, text, maxW) {
+    var words = String(text).split(/\s+/), lines = [], line = '';
+    words.forEach(function (w) {
+      var t = line ? line + ' ' + w : w;
+      if (ctx.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t;
+    });
+    if (line) lines.push(line);
+    return lines;
+  }
+  function cardImage(id) {
+    var key = id + '|' + R();
+    if (CARDS[key] || !document.createElement('canvas').toBlob) return Promise.resolve(CARDS[key] || null);
+    var e = V(F(id)); if (!e.write) return Promise.resolve(null);
+    var serif = '"EB Garamond", Georgia, serif';
+    return (document.fonts ? Promise.all(['600 120px', 'italic 44px', '44px'].map(function (f) { return document.fonts.load(f + ' "EB Garamond"'); })).catch(function () {}) : Promise.resolve())
+      .then(function () {
+        var W = 1080, H = 1350, M = 96, c = document.createElement('canvas'); c.width = W; c.height = H;
+        var x = c.getContext('2d'), y = 0;
+        x.fillStyle = '#F6F1E4'; x.fillRect(0, 0, W, H);
+        x.fillStyle = '#8E2B1F'; x.fillRect(0, 0, W, 14);
+        x.textBaseline = 'alphabetic';
+        x.font = '600 30px -apple-system, "Segoe UI", Roboto, Arial, sans-serif'; x.fillStyle = '#8E2B1F';
+        x.fillText((e.kind === 'phrase' ? 'PHRASE OF THE DAY' : 'WORD OF THE DAY').split('').join(String.fromCharCode(8202)), M, 150);
+        // the word block is laid out once to measure it, then drawn centred between the label and the footer
+        function block(draw, y) {
+          function put(t, px, py) { if (draw) x.fillText(t, px, py); }
+          var size = 130; x.font = '600 ' + size + 'px ' + serif;
+          while (x.measureText(e.term).width > W - 2 * M && size > 60) { size -= 6; x.font = '600 ' + size + 'px ' + serif; }
+          x.fillStyle = '#1E1A14'; y += size;
+          wrap(x, e.term, W - 2 * M).forEach(function (l, i) { if (i) y += size * 1.05; put(l, M, y); }); y += 70;
+          x.font = '40px ' + serif; x.fillStyle = '#786E5B';
+          put([e.ipa, e.pos].filter(Boolean).join('   ·   '), M, y); y += 50;
+          x.fillStyle = '#D8CEB6'; if (draw) x.fillRect(M, y, W - 2 * M, 2); y += 90;
+          x.font = '50px ' + serif; x.fillStyle = '#1E1A14';
+          wrap(x, e.meaning, W - 2 * M).slice(0, 5).forEach(function (l) { put(l, M, y); y += 66; });
+          y += 50;
+          x.font = 'italic 44px ' + serif;
+          var ex = wrap(x, '“' + e.write + '”', W - 2 * M - 34).slice(0, 6);
+          x.fillStyle = '#8E2B1F'; if (draw) x.fillRect(M, y - 44, 6, ex.length * 60 - 8); x.fillStyle = '#4A4235';
+          ex.forEach(function (l) { put(l, M + 34, y); y += 60; });
+          if (e.pairs && e.pairs.length) {
+            y += 40; x.font = '600 26px -apple-system, "Segoe UI", Roboto, Arial, sans-serif'; x.fillStyle = '#8E2B1F';
+            put('GOES WITH', M, y); y += 52; x.font = '40px ' + serif; x.fillStyle = '#4A4235';
+            wrap(x, e.pairs.slice(0, 3).join('  ·  '), W - 2 * M).slice(0, 2).forEach(function (l) { put(l, M, y); y += 54; });
+          }
+          return y;
+        }
+        var top = 190, bottom = H - 170, h = block(false, 0);
+        block(true, top + Math.max(0, (bottom - top - h) / 2));
+        x.font = '600 44px ' + serif; x.fillStyle = '#1E1A14'; x.fillText('WOTD', M, H - 90);
+        x.font = '30px -apple-system, "Segoe UI", Roboto, Arial, sans-serif'; x.fillStyle = '#786E5B';
+        var site = location.host + location.pathname.replace(/index\.html$/, '').replace(/\/$/, '');
+        x.textAlign = 'right'; x.fillText(site, W - M, H - 92); x.textAlign = 'left';
+        return new Promise(function (ok) { c.toBlob(ok, 'image/png'); });
+      }).then(function (blob) {
+        if (!blob) return null;
+        CARDS[key] = new File([blob], e.term.replace(/[^a-z0-9]+/gi, '-').toLowerCase() + '-wotd.png', { type: 'image/png' });
+        return CARDS[key];
+      }).catch(function () { return null; });
+  }
+  function shareText(e) { return e.term + ' — ' + e.meaning + (e.speak ? '\n“' + e.speak + '”' : ''); }
   function share(id) {
-    var e = V(F(id)), text = e.term + ' — ' + e.meaning + (e.speak ? '\n“' + e.speak + '”' : '');
+    var e = V(F(id)), file = CARDS[id + '|' + R()];
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: e.term }).catch(function () {});
+      return;
+    }
+    if (file) {                                   // no picture sharing here (most desktop browsers): save it instead
+      var a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+      toast('Picture saved. Share it from your downloads.');
+      return;
+    }
+    var text = shareText(e);
     if (navigator.share) { navigator.share({ title: e.term, text: text }).catch(function () {}); return; }
     if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast('Copied, ready to paste.'); }).catch(function () { toast(text); });
     else toast(text);
@@ -728,7 +807,7 @@
   });
 
   // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '8 · 10 Dec 2026';
+  var VERSION = '9 · 10 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
