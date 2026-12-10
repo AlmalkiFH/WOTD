@@ -15,10 +15,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 from freq import family_zipf, band  # noqa: E402
+from region import uk_version, american_left, to_uk, similarity  # noqa: E402
 from wordfreq import zipf_frequency  # noqa: E402
 
 START = "2026-12-10"          # day 1 (Riyadh date); used before the level test is taken, and for alert day numbers
-REQUIRED = ["id", "term", "kind", "pos", "ipa", "register", "meaning", "pairs", "write", "speak", "confuse", "today"]
+REQUIRED = ["id", "term", "kind", "pos", "ipa", "ipa_uk", "register", "meaning", "pairs", "write", "speak", "confuse", "today"]
 MIN_PER_BAND = {1: 6, 2: 10, 3: 10, 4: 10, 5: 10, 6: 10, 7: 6}
 
 # A word spelled the British way (-ise, -yse, -our, -re) is flagged when its American spelling is the more common one.
@@ -48,6 +49,12 @@ def entries_problems(entries):
             problems.append(f"#{i} {e['id']}: kind must be word or phrase")
         if not isinstance(e.get("confuse"), dict) or not e["confuse"].get("with") or not e["confuse"].get("note"):
             problems.append(f"#{i} {e['id']}: confuse needs with + note")
+        if e.get("region", "both") not in ("both", "us", "uk"):
+            problems.append(f"#{i} {e['id']}: region must be both, us or uk")
+        if e.get("level") is not None and not (1 <= e["level"] <= 7):
+            problems.append(f"#{i} {e['id']}: level must be 1-7")
+        if e.get("kind") == "phrase" and e.get("level") is None:
+            problems.append(f"#{i} {e['id']}: phrases need a level (1-7)")
         text = " ".join([e.get("meaning", ""), e.get("write", ""), e.get("speak", ""), e.get("today", ""),
                          (e.get("confuse") or {}).get("note", "")])
         if "British" not in text:
@@ -57,14 +64,49 @@ def entries_problems(entries):
                     problems.append(f"#{i} {e['id']}: British spelling? '{m.group(0)}' (American: {us})")
     return problems
 
+def ipa_warnings(entries):
+    """Compare each IPA with Wiktionary's (when it is in the local cache); print the ones that look different."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    cache = ROOT / "cache/wiktionary"
+    if not cache.exists():
+        return []
+    from sources import grounding
+    out = []
+    for e in entries:
+        if e["kind"] != "word":
+            continue
+        safe = re.sub(r"[^a-z0-9]+", "_", e["term"].lower()).strip("_")
+        if not (cache / f"{safe}.jsonl").exists():
+            continue
+        g = grounding(e["term"])
+        for mine, refs, label in ((e["ipa"], g["ipa_us"], "US"), (e["ipa_uk"], g["ipa_uk"], "UK")):
+            if refs and max(similarity(mine, r) for r in refs) < 0.75:
+                out.append(f"  {e['id']}: {label} {mine} vs Wiktionary {refs[:2]}")
+    return out
+
 def main():
     entries = json.loads((ROOT / "data/entries.json").read_text(encoding="utf-8"))
     problems = entries_problems(entries)
     for e in entries:
         e.pop("zipf", None)
-        if e["kind"] == "word":
+        if e["kind"] == "word" and e.get("level") is None:
             e["fz"] = family_zipf(e.get("freq_forms") or e["term"])
             e["band"] = band(e["fz"])
+        elif e.get("level") is not None:
+            e["band"] = e["level"]
+        e.pop("freq_forms", None)
+        e.setdefault("region", "both")
+        # British version: spelling swaps plus hand-written overrides; the app shows these when set to British English
+        uk = uk_version(e)
+        for f in ("term", "meaning", "write", "speak", "today", "say_note"):
+            if f in uk and "American" not in uk[f]:
+                left = american_left(uk[f])
+                if left:
+                    problems.append(f"{e['id']}: British {f} still has American spelling {left}")
+        e.pop("uk", None)
+        if uk:
+            e["uk"] = uk
+        e.pop("ipa_uk", None)
 
     cal = json.loads((ROOT / "data/calibration.json").read_text(encoding="utf-8"))
     pool = {e["term"].lower(): e for e in entries if e["kind"] == "word"}
@@ -78,6 +120,8 @@ def main():
         else:
             fz = family_zipf(w)
             item = {"w": w, "fz": fz, "band": band(fz)}
+        if to_uk(w) != w:
+            item["uk"] = to_uk(w)
         bank.append(item)
     counts = {b: sum(1 for x in bank if x["band"] == b) for b in range(1, 8)}
     for b, need in MIN_PER_BAND.items():
@@ -91,13 +135,17 @@ def main():
 
     if problems:
         print("\n".join(problems)); sys.exit(1)
+    warn = ipa_warnings(json.loads((ROOT / "data/entries.json").read_text(encoding="utf-8")))
+    if warn:
+        print("IPA differs from Wiktionary (check these):\n" + "\n".join(warn))
     out = {"start": START, "tz": "Asia/Riyadh", "count": len(entries), "entries": entries}
     (ROOT / "words.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (ROOT / "calibration.json").write_text(json.dumps({"version": 1, "bank": bank, "fakes": cal["fakes"]},
                                                      ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     words = [e for e in entries if e["kind"] == "word"]
     per = {b: sum(1 for e in words if e["band"] == b) for b in range(1, 8)}
-    print(f"words.json: {len(entries)} entries ({len(words)} words, {len(entries) - len(words)} phrases); words per band {per}")
+    reg = {r: sum(1 for e in entries if e["region"] == r) for r in ("both", "us", "uk")}
+    print(f"words.json: {len(entries)} entries ({len(words)} words, {len(entries) - len(words)} phrases); words per band {per}; region {reg}")
     print(f"calibration.json: {len(bank)} headwords, per band {counts}; {len(cal['fakes'])} made-up words")
 
 if __name__ == "__main__":

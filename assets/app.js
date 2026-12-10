@@ -1,14 +1,14 @@
 /* WOTD: one word or phrase a day, chosen for active use in writing and speech.
-   The day's word is chosen on this phone (assets/pick.js) from your level and your history, both kept in
-   IndexedDB so the service worker can name the same word in the 12:30 alert. Small things (favourites, your
-   sentences, ratings, alert state) are kept in localStorage under "wotd:" keys, because ChE Mētis shares the same
-   web address (almalkifh.github.io) and must never see or overwrite them. */
+   The day's word is chosen on this phone (assets/pick.js) from your level, your history and your variety of English
+   (American or British), all kept in IndexedDB so the service worker can name the same word in the 12:30 alert.
+   Small things (favourites, your sentences, ratings, words you've used, alert state) are kept in localStorage under
+   "wotd:" keys, because ChE Mētis shares the same web address (almalkifh.github.io) and must never see or overwrite them. */
 (function () {
   'use strict';
   var P = window.WOTD;
   var view = document.getElementById('view');
   var DATA = null, CAL = null, PUSH = null;
-  var S = { profile: null, history: [] };          // mirror of IndexedDB, reloaded when the app comes back
+  var S = { profile: null, history: [], settings: { region: 'us' } };   // mirror of IndexedDB
 
   // ---------- small storage (prefixed; private browsing can throw) ----------
   var store = {
@@ -22,87 +22,100 @@
     return id;
   }
 
-  // ---------- dates and history ----------
+  // ---------- region, dates and history ----------
+  function R() { return S.settings.region === 'uk' ? 'uk' : 'us'; }
+  function V(e) { return P.view(e, R()); }
   function today() { return P.riyadhDate(); }
   function prettyDate(s, long) {
     var p = s.split('-'), d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
-    return d.toLocaleDateString('en-US', long ? { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' } : { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    return d.toLocaleDateString(R() === 'uk' ? 'en-GB' : 'en-US', long ? { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' } : { month: 'short', day: 'numeric', timeZone: 'UTC' });
   }
   function byId(id) { for (var i = 0; i < DATA.entries.length; i++) if (DATA.entries[i].id === id) return DATA.entries[i]; return null; }
   function histOn(date) { for (var i = 0; i < S.history.length; i++) if (S.history[i].date === date) return S.history[i]; return null; }
-  function lastRec(id) {            // most recent day an entry was your word
-    var best = null; S.history.forEach(function (h) { if (h.id === id && (!best || h.date > best.date)) best = h; }); return best;
-  }
+  function lastRec(id) { var best = null; S.history.forEach(function (h) { if (h.id === id && (!best || h.date > best.date)) best = h; }); return best; }
   function reload() {
-    return Promise.all([P.kvGet('profile'), P.historyAll()]).then(function (r) { S.profile = r[0] || null; S.history = r[1]; });
+    return Promise.all([P.kvGet('profile'), P.historyAll(), P.kvGet('settings')]).then(function (r) {
+      S.profile = r[0] ? P.migrate(r[0]) : null; S.history = r[1]; S.settings = r[2] || { region: 'us' };
+    });
   }
-  function ensureToday() {
-    return P.todayPick(DATA).then(function (rec) { return reload().then(function () { return rec; }); });
-  }
+  function ensureToday() { return P.todayPick(DATA).then(function (rec) { return reload().then(function () { return rec; }); }); }
+  function saveProfile() { return P.kvSet('profile', S.profile).then(reload).then(sendProfile); }
   function loadCal() {
     if (CAL) return Promise.resolve(CAL);
     return fetch('calibration.json', { cache: 'no-cache' }).then(function (r) { return r.json(); }).then(function (c) { CAL = c; return c; });
   }
+  function usedIt() { return store.get('usedIt', {}); }          // id -> date you said you used it
 
   // ---------- helpers ----------
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-  // Mark the term inside an example sentence. Tries the whole term (first word may be inflected),
-  // then without its first word (catches irregular forms: came to a head, took ... at face value).
-  var IRREG = { come: '(?:come|comes|coming|came)', take: '(?:take|takes|taking|taken|took)', fall: '(?:fall|falls|falling|fallen|fell)' };
-  function markTerm(sentence, term) {
+  // Find the term inside a sentence. Tries the whole term (first word may be inflected), then without its first word
+  // (catches irregular forms such as "came to a head", "took ... at face value").
+  var IRREG = { come: '(?:come|comes|coming|came)', take: '(?:take|takes|taking|taken|took)', fall: '(?:fall|falls|falling|fallen|fell)',
+                bear: '(?:bear|bears|bearing|bore|borne)', slip: '(?:slip|slips|slipped|slipping)', kick: '(?:kick|kicks|kicked|kicking)' };
+  function findTerm(sentence, term) {
     var words = term.split(' ').filter(function (w) { return w !== 'something' && w !== '...'; });
     function rx(ws) {
       var parts = ws.map(function (w, i) {
         var e = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/'/g, "['’]");
         if (i === 0 && IRREG[w]) e = IRREG[w];
-        else if (i === 0 && w.length > 2) e = (w.length > 3 ? e.replace(/e$/, '') : e) + '\\w*';
+        else if (i === 0 && w.length > 2) e = (w.length > 3 ? e.replace(/e$/, '') : e) + '[\\w-]*';
         return e;
       });
-      // after a verb, up to two words may sit before the rest ("take his excuse at face value")
       var head = parts.shift(), gap = ws[0].length > 2 ? "\\s+(?:[\\w’']+\\s+){0,2}?" : '\\s+';
       return new RegExp('\\b' + head + (parts.length ? gap + parts.join('\\s+') : '') + '\\b', 'i');
     }
     var tries = [words]; if (words.length > 2) tries.push(words.slice(1));
-    var s = sentence;
-    for (var i = 0; i < tries.length; i++) {
-      var m = s.match(rx(tries[i]));
-      if (m) return esc(s.slice(0, m.index)) + '<mark>' + esc(m[0]) + '</mark>' + esc(s.slice(m.index + m[0].length));
-    }
-    return esc(s);
+    for (var i = 0; i < tries.length; i++) { var m = sentence.match(rx(tries[i])); if (m) return { i: m.index, n: m[0].length }; }
+    return null;
+  }
+  function markTerm(sentence, term) {
+    var m = findTerm(sentence, term);
+    return m ? esc(sentence.slice(0, m.i)) + '<mark>' + esc(sentence.substr(m.i, m.n)) + '</mark>' + esc(sentence.slice(m.i + m.n)) : esc(sentence);
   }
   function perMillionText(fz) {
     var pm = P.perMillion(fz);
     if (pm >= 1) { var r = pm >= 10 ? Math.round(pm) : Math.round(pm * 10) / 10; return 'about ' + r + (r === 1 ? ' use' : ' uses') + ' per million words'; }
     return 'about 1 use in every ' + Math.round(1 / pm) + ' million words';
   }
+  // YouGlish finds the word in real YouTube clips, filtered to American or British speakers
+  function youglish(term) {
+    var t = term.replace('...', '').trim();
+    if (/\bsomething\b/.test(t)) { var parts = t.split(/\s*\bsomething\b\s*/); t = parts[0].length >= parts[1].length ? parts[0] : parts[1]; }
+    return 'https://youglish.com/pronounce/' + encodeURIComponent(t.trim()) + '/english/' + R();
+  }
   var ICON = {
     play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5l4.5 4V5.5l-4.5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
     star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>',
+    check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    share: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M6 12v7h12v-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    skip: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l7 6-7 6zM16 6v12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>',
+    video: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 9.5v5l4.5-2.5z" fill="currentColor"/></svg>',
   };
   var toastTimer = null;
   function toast(msg) {
     var t = document.getElementById('toast');
     if (!t) { t = document.createElement('div'); t.id = 'toast'; t.className = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
     t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 3200);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 3400);
   }
 
-  // ---------- speech (the phone's own American English voice) ----------
-  var synth = window.speechSynthesis, voice = null;
+  // ---------- speech (the phone's own voice, American or British) ----------
+  var synth = window.speechSynthesis;
   function pickVoice() {
-    if (!synth) return;
-    var vs = synth.getVoices().filter(function (v) { return /^en[-_]US/i.test(v.lang); });
-    var pref = ['Samantha', 'Ava', 'Allison', 'Susan', 'Alex', 'Google US English', 'Microsoft Aria', 'Microsoft Jenny'];
-    voice = null;
-    for (var i = 0; i < pref.length && !voice; i++) for (var j = 0; j < vs.length; j++) if (vs[j].name.indexOf(pref[i]) === 0) { voice = vs[j]; break; }
-    voice = voice || vs.filter(function (v) { return v.localService; })[0] || vs[0] || null;
+    if (!synth) return null;
+    var uk = R() === 'uk', re = uk ? /^en[-_](GB|UK)/i : /^en[-_]US/i;
+    var vs = synth.getVoices().filter(function (v) { return re.test(v.lang); });
+    var pref = uk ? ['Daniel', 'Kate', 'Serena', 'Arthur', 'Martha', 'Stephanie', 'Google UK English', 'Microsoft Libby', 'Microsoft Ryan', 'Microsoft Sonia']
+                  : ['Samantha', 'Ava', 'Allison', 'Susan', 'Alex', 'Google US English', 'Microsoft Aria', 'Microsoft Jenny'];
+    for (var i = 0; i < pref.length; i++) for (var j = 0; j < vs.length; j++) if (vs[j].name.indexOf(pref[i]) === 0) return vs[j];
+    return vs.filter(function (v) { return v.localService; })[0] || vs[0] || null;
   }
-  if (synth) { pickVoice(); if ('onvoiceschanged' in synth) synth.onvoiceschanged = pickVoice; }
+  if (synth && 'onvoiceschanged' in synth) synth.onvoiceschanged = function () {};
   function speak(text, btn) {
     if (!synth) return;
     synth.cancel();
     var u = new SpeechSynthesisUtterance(text.replace(/\.\.\./g, ''));
-    u.lang = 'en-US'; u.rate = 0.9; if (voice) u.voice = voice;
+    var v = pickVoice(); u.lang = R() === 'uk' ? 'en-GB' : 'en-US'; u.rate = 0.9; if (v) u.voice = v;
     [].forEach.call(document.querySelectorAll('.play.speaking'), function (b) { b.classList.remove('speaking'); });
     if (btn) { btn.classList.add('speaking'); u.onend = u.onerror = function () { btn.classList.remove('speaking'); }; }
     synth.speak(u);
@@ -113,10 +126,10 @@
   }
 
   // ---------- the entry ----------
-  function entryHTML(e, rec, opts) {
+  function entryHTML(e0, rec, opts) {
     opts = opts || {};
-    var favs = store.get('favs', []), fav = favs.indexOf(e.id) >= 0;
-    var rating = store.get('r:' + e.id, null), mine = store.get('s:' + e.id, '');
+    var e = V(e0), favs = store.get('favs', []), fav = favs.indexOf(e.id) >= 0;
+    var rating = store.get('r:' + e.id, null), mine = store.get('s:' + e.id, ''), used = usedIt()[e.id];
     var h = '';
     if (opts.back) h += '<a class="back" href="' + opts.back + '">&larr; Back</a>';
     h += '<p class="kicker"><span>' + (opts.label || (e.kind === 'phrase' ? 'Phrase of the day' : 'Word of the day')) + '</span>'
@@ -124,32 +137,44 @@
     h += '<div class="headword"><h1' + (e.term.length > 16 ? ' class="long"' : '') + '>' + esc(e.term) + '</h1>'
       + '<button class="star" type="button" data-fav="' + e.id + '" aria-pressed="' + fav + '" aria-label="Save to favourites">' + ICON.star + '</button></div>';
     h += '<div class="sound">' + playBtn(e.term, 'Hear ' + e.term) + '<span class="ipa">' + esc(e.ipa) + '</span>'
-      + '<span class="pos">' + esc(e.pos) + '</span><span class="reg">' + esc(e.register) + '</span></div>';
+      + '<span class="pos">' + esc(e.pos) + '</span><span class="reg">' + esc(e.register) + '</span>'
+      + (e.region && e.region !== 'both' ? '<span class="reg region">' + (e.region === 'uk' ? 'British' : 'American') + '</span>' : '') + '</div>';
     if (e.say_note) h += '<p class="say-note">' + esc(e.say_note) + '</p>';
     h += '<p class="meaning">' + esc(e.meaning) + '</p>';
     h += '<section class="sec"><h2>In writing</h2><p class="ex"><q>' + markTerm(e.write, e.term) + '</q></p></section>';
-    h += '<section class="sec"><h2>In speech</h2><p class="ex"><q>' + markTerm(e.speak, e.term) + '</q>' + playBtn(e.speak, 'Hear the sentence') + '</p></section>';
+    h += '<section class="sec"><h2>In speech</h2><p class="ex"><q>' + markTerm(e.speak, e.term) + '</q>' + playBtn(e.speak, 'Hear the sentence') + '</p>'
+      + '<p class="wild"><a href="' + youglish(e.term) + '" target="_blank" rel="noopener">' + ICON.video + 'Hear it in real videos (' + (R() === 'uk' ? 'British' : 'American') + ' speakers)</a></p></section>';
     h += '<section class="sec"><h2>Goes with</h2><ul class="pairs">' + e.pairs.map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ul></section>';
     h += '<section class="sec confuse"><h2>Not to be confused with <span class="vs">' + esc(e.confuse.with) + '</span></h2><p>' + esc(e.confuse.note) + '</p></section>';
-    h += '<section class="today-box"><h2 class="kicker">Use it today</h2><p>' + esc(e.today) + '</p></section>';
+    h += '<section class="today-box"><h2 class="kicker">Use it today</h2><p>' + esc(e.today) + '</p>'
+      + '<button class="used-btn' + (used ? ' on' : '') + '" type="button" data-used="' + e.id + '" aria-pressed="' + !!used + '">' + ICON.check
+      + '<span>' + (used ? 'Used it ' + esc(prettyDate(used)) : 'I used it') + '</span></button></section>';
     h += '<section class="sec mine"><h2>Your sentence</h2><textarea data-mine="' + e.id + '" rows="3" placeholder="Write your own sentence with ' + esc(e.term) + '…">' + esc(mine) + '</textarea><p class="saved-at" data-saved-for="' + e.id + '">' + (mine ? 'Saved on this phone.' : '') + '</p></section>';
     h += '<section class="sec"><h2>This one was</h2><div class="rate" role="group" aria-label="Rate this entry">'
       + [['easy', 'Too easy'], ['right', 'Just right'], ['obscure', 'Too obscure']].map(function (r) {
         return '<button type="button" data-rate="' + r[0] + '" data-id="' + e.id + '" aria-pressed="' + (rating === r[0]) + '">' + r[1] + '</button>';
-      }).join('') + '</div></section>';
+      }).join('') + '</div><p class="small muted rate-note">Each rating fine-tunes the level your words are chosen from.</p></section>';
+    h += '<div class="entry-acts"><button class="btn" type="button" data-share="' + e.id + '">' + ICON.share + 'Share</button>'
+      + (S.profile ? '<button class="btn" type="button" data-skip="' + e.id + '"' + (opts.isToday ? ' data-today="1"' : '') + '>' + ICON.skip + 'Skip this word</button>' : '') + '</div>';
     if (e.fz != null) h += '<p class="freq">' + perMillionText(e.fz).replace(/^a/, 'A') + ' of English, counting all its forms.</p>';
     return h;
   }
 
-  // ---------- the level scale (used in Settings and on the test result) ----------
+  // ---------- the level scale ----------
   function scaleHTML(prof) {
     var w = P.windowFor(prof), E = P.effectiveEdge(prof), txt = P.windowText(prof), cells = '';
     for (var b = 1; b <= P.BANDS; b++) cells += '<span class="cell' + (b >= w[0] && b <= w[1] ? ' on' : '') + '"></span>';
     var left = ((E - 0.5) / P.BANDS) * 100;
-    return '<div class="scale" role="img" aria-label="Your level: step ' + E.toFixed(1) + ' of 7. Daily words come from steps ' + w[0] + ' and ' + w[1] + '.">'
+    return '<div class="scale" role="img" aria-label="Your level: ' + E.toFixed(1) + ' of 7.">'
       + '<div class="cells">' + cells + '<span class="marker" style="left:' + left.toFixed(1) + '%"></span></div>'
       + '<div class="ends"><span>More common</span><span>Rarer</span></div></div>'
-      + '<p class="scale-note">Daily words come from steps ' + w[0] + '&ndash;' + w[1] + ' of 7: words used about ' + txt.from + '&ndash;' + txt.to + ' times per million words of English.</p>';
+      + '<p class="scale-note">Level ' + E.toFixed(1) + ' of 7. Daily words come from around steps ' + w[0] + '&ndash;' + w[1] + ': words used about ' + txt.from + '&ndash;' + txt.to + ' times per million words of English.</p>';
+  }
+  function regionSwitch() {
+    var r = R();
+    return '<div class="seg" role="group" aria-label="Variety of English">'
+      + '<button type="button" data-region="us" aria-pressed="' + (r === 'us') + '">American</button>'
+      + '<button type="button" data-region="uk" aria-pressed="' + (r === 'uk') + '">British</button></div>';
   }
 
   // ---------- views ----------
@@ -165,13 +190,12 @@
     view.innerHTML = entryHTML(e, lastRec(id), { back: back, label: e.kind === 'phrase' ? 'Phrase' : 'Word' });
   }
   function reviewItems() {
-    var t = today(), seen = {}, items = [], todayRec = histOn(t), todayId = todayRec && todayRec.id;
+    var t = today(), seen = {}, items = [], todayRec = histOn(t), todayId = todayRec && todayRec.id, used = usedIt();
     [[3, '3 days ago'], [10, '10 days ago'], [30, '30 days ago']].forEach(function (g) {
-      var h = histOn(P.addDays(t, -g[0])); if (!h || seen[h.id] || h.id === todayId || !byId(h.id)) return;
+      var h = histOn(P.addDays(t, -g[0])); if (!h || seen[h.id] || h.id === todayId || !byId(h.id) || used[h.id]) return;
       seen[h.id] = 1; items.push({ e: byId(h.id), when: g[1] });
     });
-    // On quiet days, bring back up to two favourites, rotating by date
-    var favs = store.get('favs', []).filter(function (id) { return !seen[id] && byId(id) && id !== todayId; });
+    var favs = store.get('favs', []).filter(function (id) { return !seen[id] && byId(id) && id !== todayId && !used[id]; });
     var k = S.history.length;
     for (var i = 0; items.length < 2 && i < favs.length; i++) {
       var id = favs[(k + i) % favs.length]; if (seen[id]) continue; seen[id] = 1;
@@ -179,18 +203,36 @@
     }
     return items;
   }
+  // Fill-the-gap quiz: up to three of your past words, each in its own sentence with the word taken out
+  function quizItems() {
+    var t = today(), past = S.history.filter(function (h) { return h.date < t && byId(h.id); })
+      .sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (h) { return V(byId(h.id)); });
+    var uniq = [], seen = {}; past.forEach(function (e) { if (!seen[e.id]) { seen[e.id] = 1; uniq.push(e); } });
+    if (uniq.length < 3) return [];
+    var rnd = (function (a) { return function () { a = (a * 1664525 + 1013904223) % 4294967296; return a / 4294967296; }; })(parseInt(t.replace(/-/g, ''), 10));
+    var pool = uniq.slice(0, 12), qs = [];
+    pool.slice().sort(function () { return rnd() - 0.5; }).forEach(function (e) {
+      if (qs.length >= 3) return;
+      var s = rnd() < 0.5 ? e.write : e.speak, m = findTerm(s, e.term); if (!m) return;
+      var others = uniq.filter(function (x) { return x.id !== e.id && x.kind === e.kind; });
+      if (others.length < 2) others = uniq.filter(function (x) { return x.id !== e.id; });
+      var opts = [e.term].concat(others.sort(function () { return rnd() - 0.5; }).slice(0, 2).map(function (x) { return x.term; }));
+      qs.push({ id: e.id, before: s.slice(0, m.i), after: s.slice(m.i + m.n), answer: e.term, opts: opts.sort(function () { return rnd() - 0.5; }) });
+    });
+    return qs;
+  }
   function vReview() {
     return ensureToday().then(function () {
-      var items = reviewItems();
+      var items = reviewItems(), quiz = quizItems();
       store.set('reviewed', today()); paintDot();
       var h = '<h1 class="page-title">Review</h1><p class="lede">Before you look, say the meaning and one sentence using it, out loud or in your head.</p>';
       if (!items.length) {
         var next = 4 - S.history.length;
         h += '<p class="empty">Nothing to review today. Each word comes back here 3, 10 and 30 days after it first appears'
-          + (next >= 1 ? ', starting ' + (next === 1 ? 'tomorrow' : 'in ' + next + ' days') : '') + '. Saved words come back here too.</p>';
+          + (next >= 1 ? ', starting ' + (next === 1 ? 'tomorrow' : 'in ' + next + ' days') : '') + '. Saved words come back here too; words you’ve marked “I used it” don’t need to.</p>';
       }
       items.forEach(function (it, i) {
-        var e = it.e;
+        var e = V(it.e);
         h += '<article class="card" data-card="' + i + '"><p class="when">' + it.when + '</p><p class="t">' + esc(e.term) + '</p>'
           + '<p class="prompt">What does it mean, and what does it go with?</p>'
           + '<div class="back-side" hidden><p class="m">' + esc(e.meaning) + '</p><p><em>Goes with:</em> ' + esc(e.pairs.slice(0, 3).join(' · ')) + '</p>'
@@ -198,14 +240,25 @@
           + '<div class="acts"><button class="btn primary" type="button" data-reveal="' + i + '">Show</button>'
           + '<a class="btn" href="#/w/' + e.id + '" data-from="#/review">Full entry</a></div></article>';
       });
+      if (quiz.length) {
+        h += '<h2 class="sub-title">Fill the gap</h2>';
+        quiz.forEach(function (q, i) {
+          h += '<article class="card quiz" data-q="' + i + '"><p class="qs">' + esc(q.before) + '<span class="gap">_____</span>' + esc(q.after) + '</p><div class="qopts">'
+            + q.opts.map(function (o) { return '<button type="button" class="qopt" data-qa="' + esc(o) + '" data-ok="' + (o === q.answer ? 1 : 0) + '">' + esc(o) + '</button>'; }).join('')
+            + '</div></article>';
+        });
+      }
       view.innerHTML = h;
     });
   }
   function listHTML(rows) {
     if (!rows.length) return '';
+    var used = usedIt();
     return '<ul class="list">' + rows.map(function (r) {
-      return '<li><a href="#/w/' + r.e.id + '" data-from="' + r.from + '"><span class="d">' + esc(r.d) + '</span><span class="t">' + esc(r.e.term) + '</span>'
-        + '<span class="m">' + esc(r.e.meaning) + '</span></a></li>';
+      var e = V(r.e);
+      return '<li><a href="#/w/' + e.id + '" data-from="' + r.from + '"><span class="d">' + esc(r.d) + '</span><span class="t">' + esc(e.term) + '</span>'
+        + (used[e.id] ? '<span class="used-tag">' + ICON.check + 'used</span>' : '')
+        + '<span class="m">' + esc(e.meaning) + '</span></a></li>';
     }).join('') + '</ul>';
   }
   function vSaved() {
@@ -225,7 +278,9 @@
         var e = byId(h.id); if (!e || seen[h.id]) return; seen[h.id] = 1;
         rows.push({ e: e, d: prettyDate(h.date), from: '#/archive' });
       });
-      var h = '<h1 class="page-title">Archive</h1><p class="lede">' + rows.length + (rows.length === 1 ? ' entry' : ' entries') + ' so far, newest first.</p>'
+      var nUsed = rows.filter(function (r) { return usedIt()[r.e.id]; }).length;
+      var h = '<h1 class="page-title">Archive</h1><p class="lede">' + rows.length + (rows.length === 1 ? ' entry' : ' entries') + ' so far'
+        + (nUsed ? ', ' + nUsed + ' put to use' : '') + '. Newest first.</p>'
         + '<input class="search" type="search" id="q" placeholder="Search words and meanings" autocomplete="off" aria-label="Search the archive">'
         + '<div id="arch">' + listHTML(rows) + '</div><p class="empty" id="none" hidden>No match.</p>';
       view.innerHTML = h;
@@ -233,7 +288,7 @@
       q.addEventListener('input', function () {
         var s = q.value.trim().toLowerCase(), shown = 0;
         [].forEach.call(document.querySelectorAll('#arch li'), function (li, i) {
-          var e = rows[i].e, ok = !s || (e.term + ' ' + e.meaning + ' ' + e.pairs.join(' ')).toLowerCase().indexOf(s) >= 0;
+          var e = V(rows[i].e), ok = !s || (e.term + ' ' + e.meaning + ' ' + e.pairs.join(' ')).toLowerCase().indexOf(s) >= 0;
           li.hidden = !ok; if (ok) shown++;
         });
         document.getElementById('none').hidden = shown > 0;
@@ -244,36 +299,51 @@
     if (!ws || !ws.length) return '';
     return '<p class="wl"><span class="wl-h">' + label + '</span> ' + ws.map(esc).join(', ') + '</p>';
   }
+  function requestsHTML() {
+    var reqs = (S.profile && S.profile.requests) || store.get('requests', []);
+    if (!reqs.length) return '';
+    var seen = {}; S.history.forEach(function (h) { seen[h.id] = 1; });
+    return '<ul class="reqs">' + reqs.map(function (r, i) {
+      var e = P.findEntry(DATA, r.term), st = !e ? 'waiting for the next top-up' : seen[e.id] ? 'done' : 'ready: it comes next';
+      return '<li><span class="t">' + esc(r.term) + '</span><span class="st">' + st + '</span><button class="link" type="button" data-unreq="' + i + '" aria-label="Remove ' + esc(r.term) + '">Remove</button></li>';
+    }).join('') + '</ul>';
+  }
   function vSettings() {
     var p = S.profile, h = '<h1 class="page-title">Settings</h1>';
+    h += '<section class="set"><h2>Your English</h2>' + regionSwitch()
+      + '<p class="small">Sets spelling, pronunciation, voice and example sentences, and leaves out phrases only used in the other variety.</p></section>';
     h += '<section class="set"><h2>Your level</h2>';
     if (p) {
       h += scaleHTML(p);
-      var shift = p.shift || 0;
       h += '<p class="small">Set on ' + esc(prettyDate(p.at.slice(0, 10))) + ' from 20 swipes'
-        + (shift ? '; moved ' + Math.abs(shift) + (Math.abs(shift) === 1 ? ' step ' : ' steps ') + (shift > 0 ? 'rarer' : 'more common') + ' by your ratings' : '') + '.</p>';
-      h += wordList('Know it, don’t use it:', p.targetWords) + wordList('Use it already:', p.usedWords);
+        + (p.ratings ? '; tuned by ' + p.ratings + (p.ratings === 1 ? ' rating' : ' ratings') : '') + '. Each “too easy”, “just right” or “too obscure” moves it a little, less as it settles.</p>';
+      h += wordList('Know it, don’t use it:', p.targetWords);
       h += '<p><a class="btn primary" href="#/level">Redo the 20 swipes</a></p>';
     } else {
-      h += '<p>You haven’t taken the level test yet, so daily words follow the default order.</p>'
-        + '<p><a class="btn primary" href="#/level">Take the 20-swipe test</a></p>';
+      h += '<p>You haven’t taken the level test yet, so daily words follow the default order.</p><p><a class="btn primary" href="#/level">Take the 20-swipe test</a></p>';
     }
     h += '</section>';
-    h += '<section class="set"><h2>How it adjusts</h2><p class="small">Rate words as you go. Three “too easy” ratings out of four move your level a step rarer; three “too obscure”, a step more common. Redoing the test keeps your history and favourites, so no word repeats.</p></section>';
+    h += '<section class="set"><h2>Add a word</h2><p class="small">Met a word you want to own? Add it. If it’s already in WOTD it becomes your next word; if not, it is written up in the weekly top-up.</p>'
+      + '<form class="addw" id="addw"><input type="text" id="addw-in" maxlength="40" placeholder="e.g. perfunctory" autocomplete="off" autocapitalize="none" aria-label="Word or phrase to add"><button class="btn primary" type="submit">Add</button></form>'
+      + requestsHTML() + '</section>';
+    var nSeen = S.history.length, nUsed = Object.keys(usedIt()).length, nFav = store.get('favs', []).length;
+    h += '<section class="set"><h2>So far</h2><p class="stats"><span><b>' + nSeen + '</b> ' + (nSeen === 1 ? 'word' : 'words') + '</span><span><b>' + nUsed + '</b> used in real life</span><span><b>' + nFav + '</b> saved</span></p></section>';
     h += '<section class="set"><h2>Daily alert</h2><p class="small">12:30 PM Riyadh time. Turn it on or off with the bell at the top.</p></section>';
-    h += '<section class="set"><h2>On iPhone</h2><p class="small">Safari and the Home Screen app keep separate data, so take the test in the one you use: the Home Screen app is the one that gets alerts.</p></section>';
-    h += '<p class="small muted">Your level, history, favourites and sentences are kept on this phone. Your level and ratings are also sent to the alert service, with no name attached, so new words can be written for your level.</p>';
+    h += '<section class="set"><h2>On iPhone</h2><p class="small">Safari and the Home Screen app keep separate data, so use the one you take alerts in: the Home Screen app.</p></section>';
+    h += '<p class="small muted">Your level, history, favourites and sentences are kept on this phone. Your level, ratings and requested words are also sent to the alert service, with no name attached, so new words can be written for your level.</p>';
+    h += '<p class="small muted credits">Word data: Open English WordNet (CC BY 4.0), wordfreq (CC BY-SA 4.0), NAWL and BSL by Browne &amp; Culligan (CC BY-SA 4.0), Wiktionary (CC BY-SA 4.0), ipa-dict (MIT), VarCon. Fonts: EB Garamond (OFL).</p>';
     view.innerHTML = h;
   }
 
   // ---------- the 20-swipe level test ----------
-  var T = null;          // { st, card, busy }
+  var T = null;
   function vLevelIntro() {
     var redo = !!S.profile;
     view.innerHTML = '<div class="intro">'
       + '<p class="kicker"><span>' + (redo ? 'Redo your level' : 'Welcome to WOTD') + '</span></p>'
       + '<h1 class="page-title">Find your level</h1>'
       + '<p class="lede">20 words, one at a time, with no meanings. Say how well you know each one. The cards adapt as you go, so most of them land near your edge: the words worth learning next.</p>'
+      + '<p class="small"><b>Your English:</b></p>' + regionSwitch()
       + '<ul class="legend">'
       + '<li><span class="k k-use">&rarr;</span><span><b>Swipe right</b> if you use it.</span></li>'
       + '<li><span class="k k-know">&uarr;</span><span><b>Swipe up</b> if you know it but don’t use it.</span></li>'
@@ -294,17 +364,21 @@
       + '<button type="button" class="dbtn use" data-ans="use"><span>&rarr;</span>Use it</button></div></div>';
     nextCard();
   }
+  function cardWord(c) {   // British spelling on the card when set to British English
+    if (R() !== 'uk' || c.fake) return c.w;
+    var b = CAL.bank.filter(function (x) { return x.w === c.w; })[0];
+    return (b && b.uk) || c.w;
+  }
   function nextCard() {
     if (P.testDone(T.st)) return finishTest();
     T.card = P.testNextCard(T.st, CAL);
-    var n = T.st.trials.length + 1;
+    var n = T.st.trials.length + 1, w = cardWord(T.card);
     document.getElementById('deck-count').textContent = 'Card ' + n + ' of ' + P.TEST.cards;
     document.getElementById('deck-bar').style.width = ((n - 1) / P.TEST.cards * 100) + '%';
     document.getElementById('undo').disabled = !T.st.trials.length;
-    var stage = document.getElementById('stage');
-    stage.innerHTML = '<div class="swipe-card" id="card" tabindex="0" aria-label="' + esc(T.card.w) + '">'
+    document.getElementById('stage').innerHTML = '<div class="swipe-card" id="card" tabindex="0" aria-label="' + esc(w) + '">'
       + '<span class="stamp s-use">Use it</span><span class="stamp s-unk">Don’t know</span><span class="stamp s-know">Know it</span>'
-      + '<p class="sw-word' + (T.card.w.length > 12 ? ' long' : '') + '">' + esc(T.card.w) + '</p>'
+      + '<p class="sw-word' + (w.length > 12 ? ' long' : '') + '">' + esc(w) + '</p>'
       + (n === 1 ? '<p class="sw-hint">&larr; don’t know &nbsp;&middot;&nbsp; &uarr; know it &nbsp;&middot;&nbsp; use it &rarr;</p>' : '') + '</div>';
     T.busy = false;
     attachSwipe(document.getElementById('card'));
@@ -313,9 +387,9 @@
     if (!T || T.busy) return;
     T.busy = true;
     var card = document.getElementById('card');
-    var to = a === 'use' ? 'translate(140%, 0) rotate(18deg)' : a === 'unknown' ? 'translate(-140%, 0) rotate(-18deg)' : 'translate(0, -120%)';
     card.style.transition = 'transform .22s ease-out, opacity .22s ease-out';
-    card.style.transform = to; card.style.opacity = '0';
+    card.style.transform = a === 'use' ? 'translate(140%, 0) rotate(18deg)' : a === 'unknown' ? 'translate(-140%, 0) rotate(-18deg)' : 'translate(0, -120%)';
+    card.style.opacity = '0';
     P.testAnswer(T.st, T.card, a);
     setTimeout(nextCard, 200);
   }
@@ -337,8 +411,7 @@
     });
     function end() {
       if (!on) return; on = false;
-      var d = dir();
-      if (d) return answer(d);
+      var d = dir(); if (d) return answer(d);
       card.style.transition = 'transform .25s cubic-bezier(.2,.8,.3,1.2)'; card.style.transform = '';
       sUse.style.opacity = sUnk.style.opacity = sKnow.style.opacity = 0;
     }
@@ -346,14 +419,16 @@
     card.addEventListener('pointercancel', end);
   }
   function finishTest() {
-    var prof = P.testResult(T.st), hadToday = !!histOn(today());
+    var prof = P.testResult(T.st), hadToday = !!histOn(today()), old = S.profile;
+    if (old) { prof.skipped = old.skipped || []; prof.requests = old.requests || []; }   // keep your skips and requests
+    else prof.requests = store.get('requests', []);
     T = null; document.body.classList.remove('deck-open');
     P.kvSet('profile', prof).then(reload).then(function () {
-      store.set('ratelog', []);
       sendProfile();
       var fk = prof.fakes, claimed = prof.fakesClaimed;
       var h = '<p class="kicker"><span>Your level</span></p><h1 class="page-title">Done</h1>' + scaleHTML(prof);
-      h += '<p class="small">' + (hadToday ? 'Today’s word stays as it is; your new level starts tomorrow.' : 'Your first word at this level is ready now.') + '</p>';
+      h += '<p class="small">' + (hadToday ? 'Today’s word stays as it is; your new level starts tomorrow.' : 'Your first word at this level is ready now.')
+        + ' From here, every rating you give fine-tunes it.</p>';
       h += '<p class="small">Made-up words: <i>' + fk.map(function (f) { return esc(f.w); }).join('</i> and <i>') + '</i>. '
         + (claimed ? 'You marked ' + (claimed === 1 ? 'one' : 'both') + ' as known, so your level moved ' + (claimed === 1 ? 'half a step' : 'one step') + ' toward more common words.' : 'You spotted both.') + '</p>';
       h += wordList('Know it, don’t use it (these come first):', prof.targetWords) + wordList('Don’t know:', prof.unknownWords) + wordList('Use it already (skipped):', prof.usedWords);
@@ -361,18 +436,19 @@
       view.innerHTML = h; window.scrollTo(0, 0);
     });
   }
-  function vLevel() {
-    return loadCal().then(function () { T = null; vLevelIntro(); });
-  }
+  function vLevel() { return loadCal().then(function () { T = null; vLevelIntro(); }); }
 
   // ---------- level sync (so the next batch of words can be written for your level) ----------
   function sendProfile() {
     var p = S.profile; if (!p || !PUSH || !PUSH.worker_url) return;
-    var stamp = p.at + '|' + (p.shift || 0); if (store.get('profileSent', '') === stamp) return;
+    var stamp = [p.at, p.theta, p.ratings || 0, (p.requests || []).length, (p.skipped || []).length, S.history.length, R(), Object.keys(usedIt()).length].join('|');
+    if (store.get('profileSent', '') === stamp) return;
     var w = P.windowFor(p);
     fetch(PUSH.worker_url.replace(/\/$/, '') + '/profile', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ client: clientId(), at: p.at, edge: p.edge, shift: p.shift || 0, window: w, fakesClaimed: p.fakesClaimed,
-        targetWords: p.targetWords, unknownWords: p.unknownWords, usedWords: p.usedWords, answers: p.answers }) })
+      body: JSON.stringify({ client: clientId(), at: p.at, edge: p.edge, theta: p.theta, sigma: p.sigma, ratings: p.ratings || 0, window: w, region: R(),
+        fakesClaimed: p.fakesClaimed, targetWords: p.targetWords, unknownWords: p.unknownWords, usedWords: p.usedWords, answers: p.answers,
+        requests: (p.requests || []).map(function (r) { return r.term; }), skipped: p.skipped || [], usedIt: Object.keys(usedIt()),
+        seen: S.history.map(function (h) { return h.id; }) }) })
       .then(function (r) { if (r.ok) store.set('profileSent', stamp); }).catch(function () {});
   }
 
@@ -384,7 +460,6 @@
     var h = location.hash.replace(/^#\/?/, ''), tab = h.split('/')[0] || 'today';
     if (synth) synth.cancel();
     if (tab !== 'level') { T = null; document.body.classList.remove('deck-open'); }
-    // first visit: offer the level test before the first word is chosen
     if (tab === 'today' && !S.profile && !store.get('skipTest', false) && !histOn(today())) { location.replace('#/level'); return; }
     var p;
     if (tab === 'w') p = vWord(decodeURIComponent(h.split('/')[1] || ''));
@@ -414,42 +489,120 @@
   var saveTimer = null;
   view.addEventListener('click', function (ev) {
     var t = ev.target.closest('button, a'); if (!t) return;
-    if (t.dataset.say) { speak(t.dataset.say, t); return; }
-    if (t.dataset.ans) { answer(t.dataset.ans); return; }
-    if (t.dataset.test === 'start') { T = { st: P.testStart(), card: null, busy: false }; vLevelDeck(); return; }
-    if (t.dataset.test === 'skip') { store.set('skipTest', true); location.hash = '#/today'; return; }
-    if (t.dataset.test === 'quit') {
-      ev.preventDefault(); T = null; document.body.classList.remove('deck-open');
-      if (S.profile) location.hash = '#/settings'; else route();
-      return;
-    }
-    if (t.dataset.test === 'undo') { if (T && !T.busy && T.st.trials.length) { P.testUndo(T.st); nextCard(); } return; }
-    if (t.dataset.fav) {
-      var favs = store.get('favs', []), id = t.dataset.fav, i = favs.indexOf(id);
-      if (i >= 0) favs.splice(i, 1); else favs.push(id);
+    var d = t.dataset;
+    if (d.say) { speak(d.say, t); return; }
+    if (d.ans) { answer(d.ans); return; }
+    if (d.test === 'start') { T = { st: P.testStart(), card: null, busy: false }; vLevelDeck(); return; }
+    if (d.test === 'skip') { store.set('skipTest', true); location.hash = '#/today'; return; }
+    if (d.test === 'quit') { ev.preventDefault(); T = null; document.body.classList.remove('deck-open'); if (S.profile) location.hash = '#/settings'; else route(); return; }
+    if (d.test === 'undo') { if (T && !T.busy && T.st.trials.length) { P.testUndo(T.st); nextCard(); } return; }
+    if (d.region) { setRegion(d.region, t); return; }
+    if (d.fav) {
+      var favs = store.get('favs', []), i = favs.indexOf(d.fav);
+      if (i >= 0) favs.splice(i, 1); else favs.push(d.fav);
       store.set('favs', favs); t.setAttribute('aria-pressed', String(i < 0)); return;
     }
-    if (t.dataset.rate) { rate(t); return; }
-    if (t.dataset.reveal != null) {
-      var card = t.closest('.card'); card.querySelector('.back-side').hidden = false; card.querySelector('.prompt').hidden = true; t.remove(); return;
-    }
-    if (t.dataset.from) sessionStorage.setItem('wotd-back', t.dataset.from);
+    if (d.used) { toggleUsed(d.used, t); return; }
+    if (d.share) { share(d.share); return; }
+    if (d.skip) { skipMenu(d.skip, !!d.today, t); return; }
+    if (d.skipwhy) { skip(d.skipid, d.skipwhy, !!d.skiptoday); return; }
+    if (d.rate) { rate(t); return; }
+    if (d.unreq != null) { removeRequest(+d.unreq); return; }
+    if (d.qa != null) { quizAnswer(t); return; }
+    if (d.reveal != null) { var card = t.closest('.card'); card.querySelector('.back-side').hidden = false; card.querySelector('.prompt').hidden = true; t.remove(); return; }
+    if (d.from) sessionStorage.setItem('wotd-back', d.from);
   });
+  view.addEventListener('submit', function (ev) {
+    if (ev.target.id !== 'addw') return;
+    ev.preventDefault();
+    var inp = document.getElementById('addw-in'), term = inp.value.trim().replace(/\s+/g, ' ');
+    if (!term || !/^[a-zA-Z' -]{2,40}$/.test(term)) { toast('Type a single word or a short phrase.'); return; }
+    addRequest(term); inp.value = '';
+  });
+
+  function setRegion(r, btn) {
+    if (r === R()) return;
+    S.settings.region = r;
+    P.kvSet('settings', S.settings).then(function () {
+      [].forEach.call(btn.parentNode.children, function (b) { b.setAttribute('aria-pressed', String(b.dataset.region === r)); });
+      sendProfile();
+      var tab = (location.hash.replace(/^#\/?/, '').split('/')[0] || 'today');
+      if (tab === 'settings') vSettings();
+      toast(r === 'uk' ? 'British English: spellings, pronunciation and phrases now follow British usage.' : 'American English: spellings, pronunciation and phrases now follow American usage.');
+    });
+  }
+  function toggleUsed(id, btn) {
+    var u = usedIt();
+    if (u[id]) delete u[id]; else u[id] = today();
+    store.set('usedIt', u); sendProfile();
+    btn.classList.toggle('on', !!u[id]); btn.setAttribute('aria-pressed', String(!!u[id]));
+    btn.querySelector('span').textContent = u[id] ? 'Used it ' + prettyDate(u[id]) : 'I used it';
+    if (u[id]) toast('Nice. That’s ' + Object.keys(u).length + (Object.keys(u).length === 1 ? ' word' : ' words') + ' you’ve put to use. It leaves the review list.');
+  }
+  function share(id) {
+    var e = V(byId(id)), text = e.term + ' — ' + e.meaning + '\n“' + e.speak + '”';
+    if (navigator.share) { navigator.share({ title: e.term, text: text }).catch(function () {}); return; }
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast('Copied, ready to paste.'); }).catch(function () { toast(text); });
+    else toast(text);
+  }
+  function skipMenu(id, isToday, btn) {
+    var box = btn.parentNode.querySelector('.skip-menu');
+    if (box) { box.remove(); return; }
+    box = document.createElement('div'); box.className = 'skip-menu';
+    box.innerHTML = '<p class="small">Why skip it? It won’t come again either way.</p>'
+      + '<button class="btn" type="button" data-skipwhy="know" data-skipid="' + id + '"' + (isToday ? ' data-skiptoday="1"' : '') + '>I already use it</button>'
+      + '<button class="btn" type="button" data-skipwhy="useless" data-skipid="' + id + '"' + (isToday ? ' data-skiptoday="1"' : '') + '>Not useful to me</button>';
+    btn.parentNode.appendChild(box);
+  }
+  function skip(id, why, isToday) {
+    var p = S.profile; if (!p) return;
+    p.skipped = (p.skipped || []).filter(function (x) { return x !== id; }).concat([id]);
+    if (why === 'know') P.updateLevel(p, byId(id), 'easy');          // "I already use it" counts as "too easy"
+    P.kvSet('profile', p).then(function () { return isToday ? P.historyDelete(today()) : null; }).then(reload).then(function () {
+      sendProfile();
+      if (isToday) { toast('Skipped. Here’s another word for today.'); route(); }
+      else toast('Skipped. It won’t come as a daily word.');
+    });
+  }
+  function addRequest(term) {
+    var e = P.findEntry(DATA, term), p = S.profile;
+    var list = (p ? p.requests : store.get('requests', [])) || [];
+    if (list.some(function (r) { return r.term.toLowerCase() === term.toLowerCase(); })) { toast('Already on your list.'); return; }
+    list.push({ term: term, at: today() });
+    var save = p ? (p.requests = list, P.kvSet('profile', p)) : (store.set('requests', list), Promise.resolve());
+    save.then(reload).then(function () {
+      sendProfile();
+      var seen = e && S.history.some(function (h) { return h.id === e.id; });
+      toast(!e ? 'Added. It will be written up in the weekly top-up, then come as a daily word.' : seen ? 'You’ve had that one already; it’s in your Archive.' : 'It’s in WOTD: it will be your next daily word.');
+      vSettings();
+    });
+  }
+  function removeRequest(i) {
+    var p = S.profile, list = (p ? p.requests : store.get('requests', [])) || [];
+    list.splice(i, 1);
+    var save = p ? (p.requests = list, P.kvSet('profile', p)) : (store.set('requests', list), Promise.resolve());
+    save.then(reload).then(function () { sendProfile(); vSettings(); });
+  }
+  function quizAnswer(btn) {
+    var card = btn.closest('.quiz'); if (card.classList.contains('done')) return;
+    card.classList.add('done');
+    [].forEach.call(card.querySelectorAll('.qopt'), function (b) { if (b.dataset.ok === '1') b.classList.add('right'); });
+    if (btn.dataset.ok !== '1') btn.classList.add('wrong');
+    var gap = card.querySelector('.gap'), ok = card.querySelector('.qopt.right');
+    gap.textContent = ok ? ok.dataset.qa : ''; gap.classList.add('filled');
+  }
   function rate(t) {
     var r = t.dataset.rate, eid = t.dataset.id, was = store.get('r:' + eid, null), now = was === r ? null : r;
     if (now) store.set('r:' + eid, now); else store.del('r:' + eid);
     [].forEach.call(t.parentNode.children, function (b) { b.setAttribute('aria-pressed', String(b.dataset.rate === now)); });
     if (PUSH && PUSH.worker_url) fetch(PUSH.worker_url.replace(/\/$/, '') + '/rate', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ client: clientId(), id: eid, rating: now || 'none' }) }).catch(function () {});
-    if (!now) return;
-    var log = store.get('ratelog', []); log.push(now); log = log.slice(-4); store.set('ratelog', log);
-    var d = P.driftFrom(log); if (!d || !S.profile) return;
-    var p = S.profile, before = p.shift || 0; p.shift = Math.max(-2, Math.min(2, before + d));
-    store.set('ratelog', []);
-    if (p.shift === before) return;
-    P.kvSet('profile', p).then(reload).then(function () {
-      sendProfile();
-      toast('From your ratings, your level moved one step ' + (d > 0 ? 'rarer' : 'more common') + ', starting tomorrow.');
+    if (!now || was || !S.profile) return;        // only a word's first rating tunes the level
+    var before = P.effectiveEdge(S.profile);
+    P.updateLevel(S.profile, byId(eid), now);
+    var after = P.effectiveEdge(S.profile);
+    saveProfile().then(function () {
+      if (Math.abs(after - before) >= 0.05) toast('Level ' + (after > before ? 'up' : 'down') + ' to ' + after.toFixed(1) + ' from your rating. It shapes tomorrow’s word.');
     });
   }
   view.addEventListener('input', function (ev) {
@@ -472,10 +625,9 @@
   var shownDate = null;
   function refresh() {
     reload().then(function () {
-      var d = today();
-      if (d !== shownDate) { shownDate = d; topDate(); }
+      var d = today(); if (d !== shownDate) { shownDate = d; topDate(); }
       var tab = (location.hash.replace(/^#\/?/, '').split('/')[0] || 'today');
-      if (tab !== 'level') route();          // never interrupt a test in progress
+      if (tab !== 'level') route();
     });
   }
   window.addEventListener('hashchange', route);
@@ -549,7 +701,6 @@
     if (!supported || (ios && !standalone)) return;
     navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (s) {
       sub = s;
-      // re-send the subscription at most once a day, so the alert service always has the phone's current push address
       if (s && Date.now() - (store.get('pushSync', 0) || 0) > 864e5) post('/subscribe', s.toJSON()).then(function () { store.set('pushSync', Date.now()); }).catch(function () {});
       paint();
     }).catch(function () {});

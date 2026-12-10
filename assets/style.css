@@ -267,3 +267,55 @@ body.deck-open main { padding-bottom: 0; }
 .dbtn span { font-size: 20px; line-height: 1; }
 .dbtn.use { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .dbtn.know { background: var(--red); border-color: var(--red); color: #fff; }
+
+/* ---------- regional tag, real-video link, used it, share/skip ---------- */
+.reg.region { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, var(--rule)); }
+.wild { margin: 8px 0 0; font-size: 16px; }
+.wild a { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.wild svg { width: 18px; height: 18px; color: var(--red); }
+.used-btn {
+  display: inline-flex; align-items: center; gap: 6px; margin: 12px 0 0; padding: 6px 14px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--red); background: transparent; color: var(--red); font: 500 15px var(--sans);
+}
+.used-btn svg { width: 16px; height: 16px; }
+.used-btn.on { background: var(--red); color: #fff; }
+.entry-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 0; }
+.entry-acts .btn { display: inline-flex; align-items: center; gap: 6px; font-family: var(--sans); font-size: 14px; }
+.entry-acts svg { width: 16px; height: 16px; }
+.skip-menu { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; border-radius: 10px; background: var(--faint); }
+.skip-menu p { flex-basis: 100%; margin: 0; }
+.rate-note { margin: 6px 0 0; font-size: 14px; }
+.used-tag { display: inline-flex; align-items: center; gap: 2px; margin-left: 8px; font: 600 11px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--red); vertical-align: middle; }
+.used-tag svg { width: 12px; height: 12px; }
+
+/* ---------- segmented switch (American / British) ---------- */
+.seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 999px; overflow: hidden; margin: 6px 0 4px; }
+.seg button { border: 0; background: transparent; padding: 7px 18px; font: 500 15px var(--sans); color: var(--ink-2); cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--rule); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+
+/* ---------- add a word, requests, stats, credits ---------- */
+.addw { display: flex; gap: 8px; margin: 10px 0 0; }
+.addw input { flex: 1; min-width: 0; border: 1px solid var(--rule); border-radius: 999px; background: var(--card); color: var(--ink); font: 18px var(--serif); padding: 7px 14px; }
+.reqs { list-style: none; padding: 0; margin: 10px 0 0; }
+.reqs li { display: flex; align-items: baseline; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--faint); }
+.reqs .t { font-weight: 600; }
+.reqs .st { flex: 1; font-size: 15px; color: var(--muted); font-style: italic; }
+.stats { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0 0; }
+.stats b { font-size: 24px; font-weight: 600; margin-right: 4px; }
+.credits { font-size: 14px; margin-top: 10px; }
+
+/* ---------- fill the gap ---------- */
+.sub-title { font-weight: 600; font-size: 24px; margin: 30px 0 10px; }
+.quiz .qs { font-size: 19px; margin: 0 0 12px; }
+.gap { display: inline-block; min-width: 4.5em; border-bottom: 2px solid var(--red); color: transparent; }
+.gap.filled { color: var(--red); font-style: italic; font-weight: 600; }
+.qopts { display: flex; flex-wrap: wrap; gap: 8px; }
+.qopt { border: 1px solid var(--rule); background: var(--paper); border-radius: 999px; padding: 6px 14px; font: 17px var(--serif); color: var(--ink); cursor: pointer; }
+.qopt.right { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.qopt.wrong { text-decoration: line-through; color: var(--muted); }
+
+/* dark mode: the red accent is light there, so text on it must be dark to stay readable */
+@media (prefers-color-scheme: dark) {
+  .btn.primary, .used-btn.on, .dbtn.know, .k-know { color: #16140F; }
+}

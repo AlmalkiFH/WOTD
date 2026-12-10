@@ -6,9 +6,14 @@
    "I don't know it" one band more common, "I know it but don't use it" keeps the band. Most cards therefore land
    near your edge. The edge is the average band of the cards after a short warm-up; each made-up word you claim to
    know moves it half a band toward more common words.
-   Daily pick: words you marked "know it, don't use it" come first; then words at your edge band and one band
-   rarer, in list order; every fourth word is a phrase. Nothing you have seen or said you use comes back
-   until everything else has been shown. */
+   Your level: a number theta on the 1-7 scale with an uncertainty sigma. The test sets it; every rating then nudges it
+   (a Kalman-style update: big moves while uncertain, small ones once it has settled). "Too easy" can only raise it,
+   "too obscure" only lower it, "just right" pulls it toward the word you rated.
+   Daily pick ("carefully random"): every unseen entry for your variety of English gets a weight that falls off with its
+   distance from your delivery point (theta + 0.5: your edge, leaning a little rarer), boosted for words you marked
+   "know it, don't use it" and words you asked for; one is drawn at random with a generator seeded by the date, so the
+   page and the alert always draw the same word. Every fourth day is a phrase. Nothing you have seen, skipped or said
+   you use comes back until everything else has been shown. */
 (function (root) {
   'use strict';
 
@@ -84,7 +89,7 @@
     var edge = clamp(mean - 0.5 * claimed.length, 1, BANDS);
     function pick(a, key) { return real.filter(function (t) { return t.a === a; }).map(function (t) { return t[key]; }).filter(Boolean); }
     return {
-      v: 1, at: new Date().toISOString(), edge: Math.round(edge * 100) / 100, shift: 0,
+      v: 3, at: new Date().toISOString(), edge: Math.round(edge * 100) / 100, theta: Math.round(edge * 100) / 100, sigma: 0.6,
       answers: state.trials.map(function (t) { return { w: t.w, band: t.band, a: t.a, fake: t.fake || undefined }; }),
       fakes: fakes.map(function (t) { return { w: t.w, a: t.a }; }), fakesClaimed: claimed.length,
       used: pick('use', 'id'), targets: pick('know', 'id'),
@@ -93,60 +98,112 @@
   }
 
   // ---------- from level to daily words ----------
-  function effectiveEdge(profile) { return clamp(profile.edge + (profile.shift || 0), 1, BANDS); }
-  // the edge band and one band rarer; an edge halfway between two bands counts as the more common one
+  // An entry's place on the 1-7 scale: its frequency band as a continuous number, or a hand-set level (phrases).
+  function coord(e) { return e.level != null ? e.level : e.fz != null ? (4.6 - e.fz) / 0.4 : null; }
+  function migrate(p) {
+    if (p && p.theta == null) { p.theta = clamp((p.edge || 4) + (p.shift || 0), 1, BANDS); p.sigma = 0.6; }
+    return p;
+  }
+  function effectiveEdge(profile) { return clamp(migrate(profile).theta, 1, BANDS); }
+  function deliveryPoint(profile) { return clamp(effectiveEdge(profile) + 0.5, 1, BANDS); }
+  // the steps shown as "your range": about +-0.75 around the delivery point
   function windowFor(profile) {
-    var lo = clamp(Math.floor(effectiveEdge(profile) + 0.25), 1, BANDS - 1);
-    return [lo, lo + 1];
+    var mu = deliveryPoint(profile);
+    return [clamp(Math.round(mu - 0.5), 1, BANDS), clamp(Math.round(mu + 0.5), 1, BANDS)];
   }
   function windowText(profile) {
-    var w = windowFor(profile), hi = perMillion(bandFz(w[0]) + 0.2), lo = perMillion(bandFz(w[1]) - 0.2);
+    var mu = deliveryPoint(profile), hi = perMillion(4.6 - 0.4 * (mu - 0.75)), lo = perMillion(4.6 - 0.4 * (mu + 0.75));
     function f(x) { return x >= 10 ? String(Math.round(x)) : x >= 1 ? (Math.round(x * 10) / 10).toString() : (Math.round(x * 100) / 100).toString(); }
-    return { bands: w, from: f(lo), to: f(hi) };
+    return { bands: windowFor(profile), from: f(lo), to: f(hi) };
   }
 
-  function pickFor(date, words, profile, history) {
-    var i, have = null;
+  // A rating moves your level (Kalman-style: big moves while the level is uncertain, small ones once it has settled).
+  // "Just right" on a word at step c pulls your level toward c - 0.5 (so that word would sit at your delivery point);
+  // "too easy" can only raise it (toward c + 0.75), "too obscure" only lower it (toward c - 1.75). A single rating
+  // moves the level at most 0.3 steps, and half as far when the word was far from where the level says it should be,
+  // so one odd rating can't throw it off.
+  var R2 = 0.49, Q = 0.004, SIGMA_MIN = 0.25, MAX_MOVE = 0.3;
+  function updateLevel(profile, e, rating) {
+    var p = migrate(profile), c = coord(e);
+    if (c == null || ['easy', 'right', 'obscure'].indexOf(rating) < 0) return p;
+    var target = rating === 'easy' ? c + 0.75 : rating === 'obscure' ? c - 1.75 : c - 0.5;
+    var s2 = p.sigma * p.sigma, k = s2 / (s2 + R2), before = p.theta;
+    if (Math.abs(c - (p.theta + 0.5)) > 1.25) k /= 2;
+    var move = k * (target - p.theta);
+    if ((rating === 'easy' && move < 0) || (rating === 'obscure' && move > 0)) move = 0;
+    p.theta = Math.round(clamp(p.theta + clamp(move, -MAX_MOVE, MAX_MOVE), 1, BANDS) * 1000) / 1000;
+    p.sigma = Math.max(SIGMA_MIN, Math.sqrt((1 - k) * s2 + Q));
+    p.ratings = (p.ratings || 0) + 1;
+    p.moved = Math.round((p.theta - before) * 100) / 100;
+    return p;
+  }
+
+  // seeded random numbers, so the page and the service worker draw the same word for a date
+  function hash(str) { var h = 2166136261; for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  function mulberry32(a) { return function () { a = (a + 0x6D2B79F5) | 0; var t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  var SPREAD = 0.7;          // how far from your level a pick may wander (in steps)
+  function weightOf(e, mu, ctx) {
+    var c = coord(e), w = c == null ? 0.3 : Math.exp(-((c - mu) * (c - mu)) / (2 * SPREAD * SPREAD));
+    if (ctx.targets[e.id]) w *= 4;                          // "know it, don't use it" in the level test
+    if (ctx.lastPos && e.pos === ctx.lastPos) w *= 0.7;     // a little variety from day to day
+    return w;
+  }
+  function regionOk(e, region) { return !e.region || e.region === 'both' || e.region === region; }
+  function norm(t) { return String(t || '').toLowerCase().replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function findEntry(words, term) {
+    var t = norm(term);
+    for (var i = 0; i < words.entries.length; i++) {
+      var e = words.entries[i];
+      if (norm(e.term) === t || (e.uk && norm(e.uk.term) === t) || norm(e.term).replace(/ something| \.\.\./g, '') === t) return e;
+    }
+    return null;
+  }
+
+  function pickFor(date, words, profile, history, settings) {
+    var i, have = null, region = (settings && settings.region) || 'us';
     for (i = 0; i < history.length; i++) if (history[i].date === date) have = history[i];
     if (have) return have.id;
-    var E = words.entries;
-    if (!profile) return entryForDay(words, dayNumber(words.start, date)).id;   // before the level test: list order
-
-    var seen = {}, used = {}, byId = {};
-    history.forEach(function (h) { if (h.date < date && (!seen[h.id] || seen[h.id] < h.date)) seen[h.id] = h.date; });
-    (profile.used || []).forEach(function (id) { used[id] = 1; });
-    E.forEach(function (e) { byId[e.id] = e; });
-    var before = history.filter(function (h) { return h.date < date; }).length;
-    function fresh(e) { return e && !seen[e.id] && !used[e.id]; }
-    var w = windowFor(profile), mid = w[0] + 0.5;
-    var words_ = E.filter(function (e) { return e.kind === 'word' && fresh(e); });
-    var phrases = E.filter(function (e) { return e.kind === 'phrase' && fresh(e); });
-
-    if (before % 4 === 3 && phrases.length) return phrases[0].id;                  // every fourth day: a phrase
-    var targets = (profile.targets || []).map(function (id) { return byId[id]; }).filter(fresh);
-    if (targets.length) return targets[0].id;                                       // "know it, don't use it" first
-    var inWindow = words_.filter(function (e) { return e.band >= w[0] && e.band <= w[1]; });
-    if (inWindow.length) return inWindow[0].id;
-    if (words_.length) {                                                            // window empty: nearest band
-      return words_.slice().sort(function (a, b) { return Math.abs(a.band - mid) - Math.abs(b.band - mid); })[0].id;
+    var E = words.entries.filter(function (e) { return regionOk(e, region); });
+    if (!profile) {                                                            // before the level test: list order
+      var n = dayNumber(words.start, date), N = E.length;
+      return E[((Math.max(n, 1) - 1) % N + N) % N].id;
     }
-    if (phrases.length) return phrases[0].id;
-    // everything has been shown: bring back the one seen longest ago, nearest your band
-    var again = E.filter(function (e) { return !used[e.id]; });
+    migrate(profile);
+    var seen = {}, out = {}, byId = {}, targets = {};
+    var past = history.filter(function (h) { return h.date < date; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    past.forEach(function (h) { seen[h.id] = h.date; });
+    (profile.used || []).concat(profile.skipped || []).forEach(function (id) { out[id] = 1; });
+    (profile.targets || []).forEach(function (id) { targets[id] = 1; });
+    E.forEach(function (e) { byId[e.id] = e; });
+    function fresh(e) { return e && !seen[e.id] && !out[e.id]; }
+    var last = past.length ? byId[past[past.length - 1].id] : null;
+
+    // words you asked for, oldest request first
+    var reqs = (profile.requests || []).map(function (r) { return findEntry({ entries: E }, r.term || r); }).filter(fresh);
+    if (reqs.length) return reqs[0].id;
+
+    var mu = deliveryPoint(profile), ctx = { targets: targets, lastPos: last && last.pos };
+    var phrases = E.filter(function (e) { return e.kind === 'phrase' && fresh(e); });
+    var wordsOk = E.filter(function (e) { return e.kind === 'word' && fresh(e); });
+    var pool = (past.length % 4 === 3 && phrases.length) ? phrases : wordsOk.length ? wordsOk : phrases;
+    if (pool.length) {
+      var weights = pool.map(function (e) { return weightOf(e, mu, ctx); }), total = weights.reduce(function (a, b) { return a + b; }, 0);
+      if (total < 1e-6) {                                                      // nothing near your level: the nearest
+        return pool.slice().sort(function (a, b) { return Math.abs((coord(a) || mu) - mu) - Math.abs((coord(b) || mu) - mu); })[0].id;
+      }
+      var r = mulberry32(hash(date + '|' + region + '|' + (profile.at || '')))() * total;
+      for (i = 0; i < pool.length; i++) { r -= weights[i]; if (r <= 0) return pool[i].id; }
+      return pool[pool.length - 1].id;
+    }
+    // everything has been shown: bring back the one seen longest ago, nearest your level
+    var again = E.filter(function (e) { return !out[e.id]; });
     if (!again.length) again = E.slice();
     again.sort(function (a, b) {
       var sa = seen[a.id] || '', sb = seen[b.id] || '';
       if (sa !== sb) return sa < sb ? -1 : 1;
-      return Math.abs((a.band || mid) - mid) - Math.abs((b.band || mid) - mid);
+      return Math.abs((coord(a) || mu) - mu) - Math.abs((coord(b) || mu) - mu);
     });
     return again[0].id;
-  }
-
-  // ratings: three of the last four "too easy" move the level one band rarer; "too obscure", one band more common
-  function driftFrom(log) {
-    var last = log.slice(-4), easy = 0, obscure = 0;
-    last.forEach(function (r) { if (r === 'easy') easy++; if (r === 'obscure') obscure++; });
-    return easy >= 3 ? 1 : obscure >= 3 ? -1 : 0;
   }
 
   // ---------- IndexedDB (shared by the page and the service worker) ----------
@@ -179,6 +236,12 @@
   function kvGet(k) { return req(KV, 'readonly', function (s) { return s.get(k); }); }
   function kvSet(k, v) { return req(KV, 'readwrite', function (s) { return s.put(v, k); }); }
   function historyAll() { return req(H, 'readonly', function (s) { return s.getAll(); }).then(function (a) { return a || []; }); }
+  function historyDelete(date) { return req(H, 'readwrite', function (s) { return s.delete(date); }); }
+  // an entry as shown to a reader of American or British English (British spellings and overrides from the build)
+  function view(e, region) {
+    if (region !== 'uk' || !e || !e.uk) return e;
+    var v = {}, k; for (k in e) v[k] = e[k]; for (k in e.uk) v[k] = e.uk[k]; return v;
+  }
   // today's word: read it if already chosen, otherwise choose and store it, all in one transaction
   function todayPick(words, now) {
     var date = riyadhDate(now);
@@ -189,11 +252,11 @@
         r1.onsuccess = function () {
           var hist = r1.result || [];
           for (var i = 0; i < hist.length; i++) if (hist[i].date === date) { out = hist[i]; return; }
-          var r2 = tx.objectStore(KV).get('profile');
-          r2.onsuccess = function () {
-            var prof = r2.result || null;
-            out = { date: date, id: pickFor(date, words, prof, hist), no: hist.length + 1,
-              day: dayNumber(words.start, date), level: prof ? windowFor(prof) : null };
+          var kv = tx.objectStore(KV), r2 = kv.get('profile'), r3 = kv.get('settings');
+          r3.onsuccess = function () {
+            var prof = r2.result || null, set = r3.result || {};
+            out = { date: date, id: pickFor(date, words, prof, hist, set), no: hist.length + 1,
+              day: dayNumber(words.start, date), theta: prof ? Math.round(effectiveEdge(prof) * 100) / 100 : null, region: set.region || 'us' };
             hs.put(out);
           };
         };
@@ -208,8 +271,10 @@
     BANDS: BANDS, TEST: TEST, bandFz: bandFz, perMillion: perMillion,
     testStart: testStart, testBand: testBand, testNextCard: testNextCard, testAnswer: testAnswer, testUndo: testUndo,
     testDone: testDone, testResult: testResult,
-    effectiveEdge: effectiveEdge, windowFor: windowFor, windowText: windowText, pickFor: pickFor, driftFrom: driftFrom,
-    openDb: openDb, kvGet: kvGet, kvSet: kvSet, historyAll: historyAll, todayPick: todayPick,
+    effectiveEdge: effectiveEdge, deliveryPoint: deliveryPoint, windowFor: windowFor, windowText: windowText,
+    coord: coord, migrate: migrate, updateLevel: updateLevel, weightOf: weightOf, regionOk: regionOk, findEntry: findEntry,
+    pickFor: pickFor,
+    openDb: openDb, kvGet: kvGet, kvSet: kvSet, historyAll: historyAll, historyDelete: historyDelete, todayPick: todayPick, view: view,
   };
   root.WOTD = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

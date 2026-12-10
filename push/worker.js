@@ -9,7 +9,9 @@
 //   POST /ack          body = { endpoint, day }              -> the phone's receipt: the alert reached it
 //   POST /test         body = { endpoint }                   -> a test alert to that phone (once per 5 min)
 //   POST /rate         body = { client, id, rating }         -> too easy / just right / too obscure, per entry
-//   POST /profile      body = { client, edge, window, ... }  -> the level from the 20-swipe test, for writing new batches
+//   POST /profile      body = { client, theta, region, ... } -> your level, variety of English, requests and history,
+//                                                              so the weekly top-up writes new words for you
+//   GET  /reader       -> the most recent profile only, compact (read by the weekly top-up)
 //   GET  /status       -> subscribers, last day sent, delivery receipts, ratings
 // Only push-service hosts are accepted as endpoints, so the list cannot be abused to send requests elsewhere.
 
@@ -165,15 +167,26 @@ export default {
         delivery: { day: lastday, received: acks.length, first_received: acks[0] || null, last_received: acks[acks.length - 1] || null },
         ratings, profiles });
     }
+    if (req.method === 'GET' && pathname === '/reader') {
+      let best = null;
+      for (const k of await listAll(env, 'profile:')) { const p = await env.SUBS.get(k.name, 'json'); if (p && (!best || p.received > best.received)) best = p; }
+      if (!best) return json(env, { reader: null });
+      const { answers, unknownWords, usedWords, ...compact } = best;
+      return json(env, { reader: compact });
+    }
     if (req.method !== 'POST') return json(env, { error: 'not found' }, 404);
     let body; try { body = await req.json(); } catch { return json(env, { error: 'bad json' }, 400); }
     if (pathname === '/profile') {
       const b = body || {}, words = a => (Array.isArray(a) ? a : []).filter(w => /^[a-z' -]{1,40}$/i.test(String(w))).slice(0, 25);
+      const ids = (a, n = 300) => (Array.isArray(a) ? a : []).filter(x => /^[a-z0-9-]{1,60}$/.test(String(x))).slice(-n);
       if (!/^[a-z0-9]{8,40}$/.test(String(b.client)) || typeof b.edge !== 'number' || b.edge < 1 || b.edge > 7) return json(env, { error: 'bad request' }, 400);
       const p = {   // no client id is stored in the value, so /status (and the repo copy of it) carries no identifier
         received: new Date().toISOString(), taken: String(b.at || '').slice(0, 30), edge: Math.round(b.edge * 100) / 100,
         shift: Math.max(-2, Math.min(2, Number(b.shift) || 0)), window: (Array.isArray(b.window) ? b.window : []).slice(0, 2).map(Number),
         fakesClaimed: Math.max(0, Math.min(2, Number(b.fakesClaimed) || 0)),
+        theta: Math.round(Math.max(1, Math.min(7, Number(b.theta) || b.edge)) * 100) / 100, sigma: Math.round((Number(b.sigma) || 0.6) * 100) / 100,
+        ratings: Math.max(0, Math.min(100000, Number(b.ratings) || 0)), region: b.region === 'uk' ? 'uk' : 'us',
+        requests: words(b.requests), skipped: ids(b.skipped), usedIt: ids(b.usedIt), seen: ids(b.seen, 1000),
         targetWords: words(b.targetWords), unknownWords: words(b.unknownWords), usedWords: words(b.usedWords),
         answers: (Array.isArray(b.answers) ? b.answers : []).slice(0, 20).map(x => ({ w: String(x.w).slice(0, 40), band: Number(x.band) || null, a: String(x.a).slice(0, 10), fake: !!x.fake })),
       };

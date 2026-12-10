@@ -7,7 +7,10 @@ Live at **https://almalkifh.github.io/WOTD/**. Add it to the iPhone Home Screen,
 
 | Part | File | What it does |
 | --- | --- | --- |
-| Word list (source) | `data/entries.json` | One object per day, in order. Edit here. |
+| Word list (source) | `data/entries.json` | Written entries (American English + `ipa_uk`, optional `region`, `level`, `uk` overrides). Edit here or via the weekly top-up. |
+| Word bank | `data/bank.json` | ~21,000 candidate words with frequency bands, from `tools/build_bank.py` (Open English WordNet, wordfreq, NAWL/BSL, VarCon). Future entries are chosen from it. |
+| Weekly top-up | `tools/refill.py`, `docs/REFILL.md` | A scheduled Claude session reads your level from the alert service, plans, writes, fact-checks and merges about a week of new entries at your level. |
+| American/British | `tools/region.py`, `data/us_uk.json` | British spellings made automatically (VarCon), plus hand-written overrides where usage differs. |
 | Word list (built) | `words.json` | Made by `python3 tools/build.py`: checks fields and American spelling, adds word-family frequency (`fz`) and band (1 common … 7 rare). |
 | Level test bank | `data/calibration.json` → `calibration.json` | ~100 headwords across the 7 bands, plus made-up words (checked ≥3 letters from any of the 250,000 most common English words). |
 | Shared logic | `assets/pick.js` | Used by the page **and** the service worker: the adaptive 20-card test, the level → daily-word window, the daily pick, rating drift, IndexedDB. |
@@ -20,12 +23,17 @@ Live at **https://almalkifh.github.io/WOTD/**. Add it to the iPhone Home Screen,
 ## How the daily word is chosen
 
 - **Level test (20 cards, adaptive).** Right = I use it, up = I know it but don't use it, left = I don't know it. "Use" moves the next card one band rarer, "don't know" one band more common, "know" keeps the band, so most cards land near your edge. The edge is the average band after 4 warm-up cards; each made-up word claimed moves it half a band toward common words. On 4,000 simulated people the estimate lands within ±0.5 band about 89 % of the time (`node tools/tests/pick.test.js`).
-- **Daily pick (on the phone).** Words you marked "know it, don't use it" come first; then words in your edge band and one band rarer, in list order; every fourth day is a phrase. Words you've seen or said you use don't come back until everything else has been shown. Each day's pick is stored, so the page and the alert always agree.
-- **Drift.** Three "too easy" ratings out of four move the level one band rarer; three "too obscure", one band more common.
+- **Your level** is a number (θ, 1–7) with an uncertainty (σ). The test sets it; every first rating of a word nudges it, Kalman-style: "too easy" can only raise it, "too obscure" only lower it, "just right" pulls it toward that word; one rating moves it at most 0.3 steps. On simulated readers whose test was a full step off, it settles within ~0.2 steps after ~30 ratings when enough words exist near the level, with "just right" ~82 % of the time (the ceiling is ~85 % because picks are deliberately spread).
+- **Daily pick ("carefully random").** Every unseen entry for your variety of English gets a weight that falls off with its distance from your delivery point (θ + 0.5), ×4 for "know it, don't use it" words; words you asked for come first. One is drawn with a generator seeded by the date, so the page and the 12:30 alert always draw the same word. Every fourth day is a phrase. Skipped words and words you use never come back; everything else returns only after all have been shown.
+- **American or British** (Settings): spelling, IPA, voice, real-video links (YouGlish) and examples follow your choice, and phrases tagged for the other variety are left out.
 - **Before the test** (or if skipped): list order, `entries[(day - 1) mod count]`, day 1 = `START` in `tools/build.py` (2026-12-10, Riyadh).
 - The alert service only wakes the phone at 12:30 Riyadh; it also stores the test result (`POST /profile`, no name or device id in `/status`) so new batches can be written for your level.
 
-## Adding a batch of words
+## Weekly top-up
+
+A scheduled task runs every Friday evening (Riyadh) and follows [`docs/REFILL.md`](docs/REFILL.md): it keeps about six weeks of unseen entries near your level, writes requested words first, and commits only data files.
+
+## Adding a batch of words by hand
 
 1. Append entries to `data/entries.json` (same fields as the others; every entry is fact-checked before it goes in).
 2. `pip install wordfreq && python3 tools/build.py`

@@ -1,0 +1,8 @@
+{
+  "note": "Fallback reader settings for the weekly top-up, used only when the alert service cannot be read. Update after a level test or when the level in Settings changes a lot.",
+  "theta": 4.0,
+  "region": "us",
+  "seen": [],
+  "skipped": [],
+  "requests": []
+}
