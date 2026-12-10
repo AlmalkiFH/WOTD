@@ -534,7 +534,7 @@
     var h = location.hash.replace(/^#\/?/, ''), tab = h.split('/')[0] || 'today';
     if (synth) synth.cancel();
     if (tab !== 'level') { T = null; document.body.classList.remove('deck-open'); }
-    if (tab === 'today' && !S.profile && !store.get('skipTest', false) && !histOn(today())) { location.replace('#/level'); return; }
+    // untested users now land on today with a subtle nudge instead of being redirected to #/level
     var p;
     if (tab === 'w') p = vWord(decodeURIComponent(h.split('/')[1] || ''));
     else if (tab === 'review') p = vReview();
