@@ -1,11 +1,12 @@
 // WOTD service worker: works offline after the first visit, and shows the daily alert.
-// words.json and pages are network-first (so new batches of words appear); assets are cache-first, refreshed in the background.
+// words.json (the index) and pages are network-first, so new words appear; full entries (entries/<id>.json?h=<hash>)
+// never change under the same hash, so they are cache-first; other assets are cache-first, refreshed in the background.
 // The alert names YOUR word: the push only wakes the phone, and the word is chosen here with the same code the page uses
 // (assets/pick.js), from your level and history in IndexedDB. Your level never has to leave the phone for this.
-importScripts('assets/pick.js?v=7');
+importScripts('assets/pick.js?v=8');
 
-const CACHE = 'wotd-v7';
-const CORE = ['./', './index.html', './assets/style.css?v=7', './assets/app.js?v=7', './assets/pick.js?v=7', './words.json',
+const CACHE = 'wotd-v8';
+const CORE = ['./', './index.html', './assets/style.css?v=8', './assets/app.js?v=8', './assets/pick.js?v=8', './words.json',
   './calibration.json', './manifest.webmanifest',
   './assets/fonts/eb-garamond.woff2', './assets/fonts/eb-garamond-italic.woff2', './assets/fonts/eb-garamond-latin-ext.woff2'];
 
@@ -20,6 +21,14 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   if (!new URL(req.url).pathname.startsWith(new URL(self.registration.scope).pathname)) return;
+  const entry = new URL(req.url).pathname.includes('/entries/');
+  if (entry) {                                  // a word's full entry: the hash in the URL changes when the entry does
+    e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(r => {
+      if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
+      return r;
+    })));
+    return;
+  }
   const fresh = req.mode === 'navigate' || req.url.includes('.json');
   if (fresh) {
     // ask the server every time (GitHub Pages lets browsers keep pages for 10 minutes), so updates show at once
@@ -51,8 +60,11 @@ self.addEventListener('push', e => {
   let d = {}; try { d = e.data ? e.data.json() : {}; } catch (_) { d = {}; }
   const daily = !!d.day;                        // the test alert has no day and is shown as sent
   const shown = (daily ? wordsJson().then(words => WOTD.todayPick(words).then(rec => {
-    const entry = WOTD.view(words.entries.find(x => x.id === rec.id), rec.region);   // British spelling/meaning if set
+    const line = words.entries.find(x => x.id === rec.id), entry = WOTD.view(line, rec.region);   // British if set
     if (!entry) throw new Error('unknown entry');
+    // fetch today's full entry now, so tapping the alert opens it even with a weak signal
+    const url = './entries/' + encodeURIComponent(line.id) + '.json?h=' + (line.h || '');
+    caches.open(CACHE).then(c => c.match(url).then(hit => hit || fetch(url).then(r => r.ok && c.put(url, r)))).catch(() => {});
     return { title: entry.term, body: entry.meaning };
   })).catch(() => ({ title: 'WOTD', body: 'Your word for today is ready.' })) : Promise.resolve({ title: d.title || 'WOTD', body: d.body || '' }))
     .then(n => self.registration.showNotification(n.title, {

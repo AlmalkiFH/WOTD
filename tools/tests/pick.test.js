@@ -96,6 +96,27 @@ for (const [label, pool] of [['2,000-word test pool', big], ['current 90 entries
   console.log(`daily words: level 0 -> ${W.dailyLevels({ theta: 0 }, S)}, 3.3 -> ${W.dailyLevels({ theta: 3.3 }, S)}, 6.9 -> ${W.dailyLevels({ theta: 6.9 }, S)}: OK`);
 }
 
+// ---- 2c. the split word data: a small index plus one file per entry ------------------------------------------------
+{
+  const fs = require('fs'), path = require('path'), crypto = require('crypto');
+  const dir = path.join(__dirname, '../../entries');
+  for (const e of words.entries) {
+    const body = fs.readFileSync(path.join(dir, e.id + '.json'), 'utf8'), full = JSON.parse(body);
+    assert.strictEqual(full.term, e.term); assert.strictEqual(full.meaning, e.meaning);
+    assert.strictEqual(crypto.createHash('sha1').update(body).digest('hex').slice(0, 8), e.h, e.id + ': hash matches its file');
+    assert(full.write && full.speak && full.pairs, e.id + ': full entry has its examples');
+    assert(!('write' in e) && !('confuse' in e), e.id + ': the index stays small');
+  }
+  assert.strictEqual(fs.readdirSync(dir).length, words.entries.length, 'no stray entry files');
+  const kb = fs.statSync(path.join(__dirname, '../../words.json')).size / words.entries.length / 1024;
+  console.log(`index: ${words.entries.length} entries, ${(kb * 1000).toFixed(0)} bytes each; every entry file present and matching: OK`);
+  const prof = { theta: 3.3, sigma: 0.6, used: [], skipped: [] }, all = W.stockFor(prof, words, [], 'us');
+  const first = words.entries.find(e => Math.abs(W.coord(e) - W.deliveryPoint(prof)) <= 1);
+  assert.strictEqual(W.stockFor(prof, words, [{ date: '2026-12-10', id: first.id }], 'us'), all - 1, 'a seen word leaves the stock');
+  assert.strictEqual(W.stockFor(Object.assign({}, prof, { skipped: [first.id] }), words, [], 'us'), all - 1, 'a skipped word too');
+  console.log(`words ready near level 3.3: ${all}; seen and skipped words drop out: OK`);
+}
+
 // ---- 3. daily picks ----------------------------------------------------------------------------------------------
 function run(profile, days, region = 'us', start = '2026-12-11') {
   const hist = [];

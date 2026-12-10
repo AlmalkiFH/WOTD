@@ -30,7 +30,22 @@
     var p = s.split('-'), d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
     return d.toLocaleDateString(R() === 'uk' ? 'en-GB' : 'en-US', long ? { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' } : { month: 'short', day: 'numeric', timeZone: 'UTC' });
   }
-  function byId(id) { for (var i = 0; i < DATA.entries.length; i++) if (DATA.entries[i].id === id) return DATA.entries[i]; return null; }
+  // words.json is a small index (term, meaning, level, region); each word's full entry is entries/<id>.json, fetched
+  // when it is shown and kept by the service worker for offline use. The hash in the URL refetches a corrected entry.
+  var IDX = null, FULL = {};
+  function byId(id) {
+    if (!IDX) { IDX = {}; DATA.entries.forEach(function (e) { IDX[e.id] = e; }); }
+    return IDX[id] || null;
+  }
+  function F(id) { return FULL[id] || byId(id); }            // the full entry if loaded, else its index line
+  function need(ids) {
+    var miss = ids.filter(function (id, i) { return id && !FULL[id] && byId(id) && ids.indexOf(id) === i; });
+    return Promise.all(miss.map(function (id) {
+      return fetch('entries/' + encodeURIComponent(id) + '.json?h=' + (byId(id).h || ''))
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then(function (x) { x._h = byId(id).h; FULL[id] = x; }).catch(function () {});   // offline and never opened: the index line will do
+    }));
+  }
   function histOn(date) { for (var i = 0; i < S.history.length; i++) if (S.history[i].date === date) return S.history[i]; return null; }
   function lastRec(id) { var best = null; S.history.forEach(function (h) { if (h.id === id && (!best || h.date > best.date)) best = h; }); return best; }
   function reload() {
@@ -147,6 +162,13 @@
   // ---------- the entry ----------
   function entryHTML(e0, rec, opts) {
     opts = opts || {};
+    if (!e0.write) {                       // offline and this word was never opened: the index line is all we have
+      var v = V(e0);
+      return (opts.back ? '<a class="back" href="' + opts.back + '">&larr; Back</a>' : '')
+        + '<p class="kicker"><span>' + (opts.label || (v.kind === 'phrase' ? 'Phrase of the day' : 'Word of the day')) + '</span></p>'
+        + '<div class="headword"><h1>' + esc(v.term) + '</h1></div><p class="meaning">' + esc(v.meaning) + '</p>'
+        + '<p class="small muted">The examples and notes load when you’re back online.</p>';
+    }
     var e = V(e0), favs = store.get('favs', []), fav = favs.indexOf(e.id) >= 0;
     var rating = store.get('r:' + e.id, null), mine = store.get('s:' + e.id, ''), used = usedIt()[e.id];
     var h = '';
@@ -217,40 +239,42 @@
   // ---------- views ----------
   function vToday() {
     return ensureToday().then(function (rec) {
-      var e = byId(rec.id) || P.entryForDay(DATA, rec.day);
-      view.innerHTML = entryHTML(e, rec, { isToday: true });
+      var id = (byId(rec.id) || P.entryForDay(DATA, rec.day)).id;
+      return need([id]).then(function () { view.innerHTML = entryHTML(F(id), rec, { isToday: true }); });
     });
   }
   function vWord(id) {
     var e = byId(id); if (!e) return vToday();
     var back = sessionStorage.getItem('wotd-back') || '#/archive';
-    view.innerHTML = entryHTML(e, lastRec(id), { back: back, label: e.kind === 'phrase' ? 'Phrase' : 'Word' });
+    return need([id]).then(function () {
+      view.innerHTML = entryHTML(F(id), lastRec(id), { back: back, label: e.kind === 'phrase' ? 'Phrase' : 'Word' });
+    });
   }
   function reviewItems() {
     var t = today(), seen = {}, items = [], todayRec = histOn(t), todayId = todayRec && todayRec.id, used = usedIt();
     [[3, '3 days ago'], [10, '10 days ago'], [30, '30 days ago']].forEach(function (g) {
       var h = histOn(P.addDays(t, -g[0])); if (!h || seen[h.id] || h.id === todayId || !byId(h.id) || used[h.id]) return;
-      seen[h.id] = 1; items.push({ e: byId(h.id), when: g[1] });
+      seen[h.id] = 1; items.push({ e: F(h.id), when: g[1] });
     });
     var favs = store.get('favs', []).filter(function (id) { return !seen[id] && byId(id) && id !== todayId && !used[id]; });
     var k = S.history.length;
     for (var i = 0; items.length < 2 && i < favs.length; i++) {
       var id = favs[(k + i) % favs.length]; if (seen[id]) continue; seen[id] = 1;
-      items.push({ e: byId(id), when: 'From your favourites' });
+      items.push({ e: F(id), when: 'From your favourites' });
     }
     return items;
   }
   // Fill-the-gap quiz: up to three of your past words, each in its own sentence with the word taken out
   function quizItems() {
     var t = today(), past = S.history.filter(function (h) { return h.date < t && byId(h.id); })
-      .sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (h) { return V(byId(h.id)); });
+      .sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (h) { return V(F(h.id)); });
     var uniq = [], seen = {}; past.forEach(function (e) { if (!seen[e.id]) { seen[e.id] = 1; uniq.push(e); } });
     if (uniq.length < 3) return [];
     var rnd = (function (a) { return function () { a = (a * 1664525 + 1013904223) % 4294967296; return a / 4294967296; }; })(parseInt(t.replace(/-/g, ''), 10));
     var pool = uniq.slice(0, 12), qs = [];
     pool.slice().sort(function () { return rnd() - 0.5; }).forEach(function (e) {
       if (qs.length >= 3) return;
-      var s = rnd() < 0.5 ? e.write : e.speak, m = findTerm(s, e.term); if (!m) return;
+      var s = rnd() < 0.5 ? e.write : e.speak, m = s && findTerm(s, e.term); if (!m) return;
       var others = uniq.filter(function (x) { return x.id !== e.id && x.kind === e.kind; });
       if (others.length < 2) others = uniq.filter(function (x) { return x.id !== e.id; });
       var opts = [e.term].concat(others.sort(function () { return rnd() - 0.5; }).slice(0, 2).map(function (x) { return x.term; }));
@@ -260,6 +284,12 @@
   }
   function vReview() {
     return ensureToday().then(function () {
+      // load the full entries the cards and the quiz need: today's review words, saved words, your 12 latest
+      var t = today(), ids = reviewItems().map(function (it) { return it.e.id; });
+      S.history.filter(function (h) { return h.date < t; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; })
+        .forEach(function (h) { if (ids.length < 24 && ids.indexOf(h.id) < 0) ids.push(h.id); });
+      return need(ids);
+    }).then(function () {
       var items = reviewItems(), quiz = quizItems();
       store.set('reviewed', today()); paintDot();
       var h = '<h1 class="page-title">Review</h1><p class="lede">Before you look, say the meaning and one sentence using it, out loud or in your head.</p>';
@@ -272,8 +302,9 @@
         var e = V(it.e);
         h += '<article class="card" data-card="' + i + '"><p class="when">' + it.when + '</p><p class="t">' + esc(e.term) + '</p>'
           + '<p class="prompt">What does it mean, and what does it go with?</p>'
-          + '<div class="back-side" hidden><p class="m">' + esc(e.meaning) + '</p><p><em>Goes with:</em> ' + esc(e.pairs.slice(0, 3).join(' · ')) + '</p>'
-          + '<p><q>' + markTerm(e.speak, e.term) + '</q></p></div>'
+          + '<div class="back-side" hidden><p class="m">' + esc(e.meaning) + '</p>'
+          + (e.pairs ? '<p><em>Goes with:</em> ' + esc(e.pairs.slice(0, 3).join(' · ')) + '</p>' : '')
+          + (e.speak ? '<p><q>' + markTerm(e.speak, e.term) + '</q></p>' : '') + '</div>'
           + '<div class="acts"><button class="btn primary" type="button" data-reveal="' + i + '">Show</button>'
           + '<a class="btn" href="#/w/' + e.id + '" data-from="#/review">Full entry</a></div></article>';
       });
@@ -325,7 +356,7 @@
       q.addEventListener('input', function () {
         var s = q.value.trim().toLowerCase(), shown = 0;
         [].forEach.call(document.querySelectorAll('#arch li'), function (li, i) {
-          var e = V(rows[i].e), ok = !s || (e.term + ' ' + e.meaning + ' ' + e.pairs.join(' ')).toLowerCase().indexOf(s) >= 0;
+          var e = V(F(rows[i].e.id)), ok = !s || (e.term + ' ' + e.meaning + ' ' + (e.pairs || []).join(' ')).toLowerCase().indexOf(s) >= 0;
           li.hidden = !ok; if (ok) shown++;
         });
         document.getElementById('none').hidden = shown > 0;
@@ -352,6 +383,9 @@
     h += '<section class="set"><h2>Your level</h2>';
     if (p) {
       h += scaleHTML(p);
+      var ready = P.stockFor(p, DATA, S.history, R());
+      h += '<p class="small">' + (ready >= 14 ? 'About ' + Math.floor(ready / 7) + ' weeks' : ready + (ready === 1 ? ' day' : ' days'))
+        + ' of words ready at your level. New ones are written every day, for every level.</p>';
       h += '<p class="small">CEFR is the scale TOEFL and IELTS scores map to, from A1 (beginner) to C2. You reach a level when you recognise about 80% of its words; the last cell is the native-speaker range.</p>';
       h += '<p class="small">Set on ' + esc(prettyDate(p.at.slice(0, 10))) + ' from 20 swipes'
         + (p.ratings ? '; tuned by ' + p.ratings + (p.ratings === 1 ? ' rating' : ' ratings') : '') + '. Each “too easy”, “just right” or “too obscure” moves it a little, less as it settles.</p>';
@@ -361,7 +395,7 @@
       h += '<p>You haven’t taken the level test yet, so daily words follow the default order.</p><p><a class="btn primary" href="#/level">Take the 20-swipe test</a></p>';
     }
     h += '</section>';
-    h += '<section class="set"><h2>Add a word</h2><p class="small">Met a word you want to own? Add it. If it’s already in WOTD it becomes your next word; if not, it is written up in the weekly top-up.</p>'
+    h += '<section class="set"><h2>Add a word</h2><p class="small">Met a word you want to own? Add it. If it’s already in WOTD it becomes your next word; if not, it is written up in the next daily top-up.</p>'
       + '<form class="addw" id="addw"><input type="text" id="addw-in" maxlength="40" placeholder="e.g. perfunctory" autocomplete="off" autocapitalize="none" aria-label="Word or phrase to add"><button class="btn primary" type="submit">Add</button></form>'
       + requestsHTML() + '</section>';
     var nSeen = S.history.length, nUsed = Object.keys(usedIt()).length, nFav = store.get('favs', []).length;
@@ -578,7 +612,7 @@
     if (u[id]) toast('Nice. That’s ' + Object.keys(u).length + (Object.keys(u).length === 1 ? ' word' : ' words') + ' you’ve put to use. It leaves the review list.');
   }
   function share(id) {
-    var e = V(byId(id)), text = e.term + ' — ' + e.meaning + '\n“' + e.speak + '”';
+    var e = V(F(id)), text = e.term + ' — ' + e.meaning + (e.speak ? '\n“' + e.speak + '”' : '');
     if (navigator.share) { navigator.share({ title: e.term, text: text }).catch(function () {}); return; }
     if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast('Copied, ready to paste.'); }).catch(function () { toast(text); });
     else toast(text);
@@ -611,7 +645,7 @@
     save.then(reload).then(function () {
       sendProfile();
       var seen = e && S.history.some(function (h) { return h.id === e.id; });
-      toast(!e ? 'Added. It will be written up in the weekly top-up, then come as a daily word.' : seen ? 'You’ve had that one already; it’s in your Archive.' : 'It’s in WOTD: it will be your next daily word.');
+      toast(!e ? 'Added. It will be written up in the next daily top-up, then come as a daily word.' : seen ? 'You’ve had that one already; it’s in your Archive.' : 'It’s in WOTD: it will be your next daily word.');
       vSettings();
     });
   }
@@ -665,8 +699,17 @@
   // ---------- start ----------
   function topDate() { document.getElementById('top-date').textContent = prettyDate(today(), false).replace(/^(\w+) (\d+)$/, '$2 $1'); }
   var shownDate = null;
+  // the index is fetched again when the app comes back after a few hours or on a new day, so new words show up
+  var loadedAt = 0;
+  function loadIndex() {
+    return fetch('words.json', { cache: 'no-cache' }).then(function (r) { return r.json(); }).then(function (d) {
+      DATA = d; IDX = null; loadedAt = Date.now();
+      Object.keys(FULL).forEach(function (id) { var e = byId(id); if (!e || e.h !== FULL[id]._h) delete FULL[id]; });
+    });
+  }
   function refresh() {
-    reload().then(function () {
+    var stale = Date.now() - loadedAt > 3 * 3600e3 || today() !== shownDate;
+    (stale ? loadIndex().catch(function () {}) : Promise.resolve()).then(reload).then(function () {
       var d = today(); if (d !== shownDate) { shownDate = d; topDate(); }
       var tab = (location.hash.replace(/^#\/?/, '').split('/')[0] || 'today');
       if (tab !== 'level') route();
@@ -675,8 +718,7 @@
   window.addEventListener('hashchange', route);
   document.addEventListener('visibilitychange', function () { if (!document.hidden && DATA) refresh(); });
 
-  Promise.all([fetch('words.json', { cache: 'no-cache' }).then(function (r) { return r.json(); }), reload()]).then(function (r) {
-    DATA = r[0];
+  Promise.all([loadIndex(), reload()]).then(function () {
     return (S.profile && S.profile.theta0 == null) ? upgradeProfile() : null;
   }).then(function () {
     shownDate = today(); topDate(); route();
@@ -686,7 +728,7 @@
   });
 
   // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '7 · 10 Dec 2026';
+  var VERSION = '8 · 10 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {

@@ -7,9 +7,10 @@ Live at **https://almalkifh.github.io/WOTD/**. Add it to the iPhone Home Screen,
 
 | Part | File | What it does |
 | --- | --- | --- |
-| Word list (source) | `data/entries.json` | Written entries (American English + `ipa_uk`, optional `region`, `level`, `uk` overrides). Edit here or via the weekly top-up. |
+| Word list (source) | `data/entries.json` | Written entries (American English + `ipa_uk`, optional `region`, `level`, `uk` overrides). Edit here or via the daily top-up. |
+| Word list (served) | `words.json` + `entries/<id>.json` | Built from the source: a small index phones load whole (~0.2 KB per entry: term, meaning, level, region, hash) and one file per full entry, fetched when a word is shown and kept offline. |
 | Word bank | `data/bank.json` | ~21,000 candidate words with frequency bands, from `tools/build_bank.py` (Open English WordNet, wordfreq, NAWL/BSL, VarCon). Future entries are chosen from it. |
-| Weekly top-up | `tools/refill.py`, `docs/REFILL.md` | A scheduled Claude session reads your level from the alert service, plans, writes, fact-checks and merges about a week of new entries at your level. |
+| Daily top-up | `tools/refill.py`, `docs/REFILL.md`, `docs/WRITER.md` | A scheduled Claude session plans by level band (seed any band under three weeks of words, then follow where readers are), writes, fact-checks and merges. `tools/write_api.py` can take over the writing through the Claude API with the same brief. |
 | American/British | `tools/region.py`, `data/us_uk.json` | British spellings made automatically (VarCon), plus hand-written overrides where usage differs. |
 | Word list (built) | `words.json` | Made by `python3 tools/build.py`: checks fields and American spelling, adds word-family frequency (`fz`) and band (1 common … 7 rare). |
 | Level test bank | `data/calibration.json` → `calibration.json` | ~155 headwords across 10 bands (−2 to 7: A1 words up to rare words natives know), plus made-up words (checked ≥3 letters from any of the 250,000 most common English words). |
@@ -31,16 +32,16 @@ Live at **https://almalkifh.github.io/WOTD/**. Add it to the iPhone Home Screen,
 - **Before the test** (or if skipped): list order, `entries[(day - 1) mod count]`, day 1 = `START` in `tools/build.py` (2026-12-10, Riyadh).
 - The alert service only wakes the phone at 12:30 Riyadh; it also stores the test result (`POST /profile`, no name or device id in `/status`) so new batches can be written for your level.
 
-## Weekly top-up
+## Daily top-up
 
-A scheduled task runs every Friday evening (Riyadh) and follows [`docs/REFILL.md`](docs/REFILL.md): it keeps about six weeks of unseen entries near your level, writes requested words first, and commits only data files.
+A scheduled task runs every evening (Riyadh) and follows [`docs/REFILL.md`](docs/REFILL.md): requested words first, then any level band with under three weeks of words (21 words, 6 phrases), then the bands readers are at (`GET /levels` on the alert service: counts only). Candidates come from `data/bank.json` (~29,500 words, bands 1–7, best first). Every phone picks from the same written entries by its own level, so the writing grows with the number of levels, not of readers. It commits only data files. [`docs/WRITER.md`](docs/WRITER.md) is the writing and fact-check brief; "Scaling up later" in REFILL.md covers the Claude API writer, pooled requests and splitting the index.
 
 ## Adding a batch of words by hand
 
 1. Append entries to `data/entries.json` (same fields as the others; every entry is fact-checked before it goes in).
 2. `pip install wordfreq && python3 tools/build.py`
-3. Commit `data/entries.json` and `words.json`. Never reorder or remove past entries: that would change which word belongs to which day.
+3. Commit `data/entries.json`, `words.json` and `entries/`. Never reorder or remove past entries: that would change which word belongs to which day.
 
-Word choice: write each batch for the level in `/status` (`WOTD alerts status` workflow), mostly in the edge band and the one rarer; keep only words a professional native speaker would use in an email, a meeting or a conversation. About 70 % single words, 30 % phrases. The build prints how many words each band holds.
+Word choice: follow [`docs/WRITER.md`](docs/WRITER.md); `python3 tools/refill.py plan` says which bands need words most. The build prints how many words each band holds.
 
 Fonts: EB Garamond (SIL Open Font License, `assets/fonts/OFL-EB-Garamond.txt`).

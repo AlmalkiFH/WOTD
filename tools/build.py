@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Build words.json and calibration.json from data/.
+"""Build words.json, entries/ and calibration.json from data/.
+
+- words.json is a small index the phone loads whole (to pick words and list them): id, term, kind, part of speech,
+  frequency/band or level, region, meaning, British term/meaning if different, and a short hash of the full entry.
+  Each full entry (examples, notes, IPA, ...) is in entries/<id>.json, fetched only when a phone shows that word,
+  so the app stays small however long the list grows (about 0.2 KB per word in the index).
 
 - Checks every entry has the fields the app needs, ids are unique, and spelling stays American.
 - Adds each single word's word-family frequency ("fz", Zipf scale) and band (1 = most common .. 7 = rarest).
@@ -9,7 +14,7 @@
 
 Usage:  pip install wordfreq  &&  python3 tools/build.py
 """
-import json, re, sys
+import hashlib, json, re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -22,6 +27,7 @@ START = "2026-12-10"          # day 1 (Riyadh date); used before the level test 
 REQUIRED = ["id", "term", "kind", "pos", "ipa", "ipa_uk", "register", "meaning", "pairs", "write", "speak", "confuse", "today"]
 MIN_PER_BAND = {-2: 10, -1: 10, 0: 10, 1: 10, 2: 10, 3: 10, 4: 10, 5: 10, 6: 10, 7: 6}
 TEST_LO = -2                       # the level test's easiest band (A1-A2 words)
+INDEX_FIELDS = ["id", "term", "kind", "pos", "fz", "band", "level", "region", "meaning"]
 
 # A word spelled the British way (-ise, -yse, -our, -re) is flagged when its American spelling is the more common one.
 CANDIDATE = re.compile(r"\b\w+(?:is(?:e|es|ed|ing|ation|ations)|ys(?:e|es|ed|ing)|our(?:s|ed|ing|able)?|tre|tres)\b", re.I)
@@ -142,14 +148,35 @@ def main():
     cefr = json.loads((ROOT / "data/cefr.json").read_text(encoding="utf-8"))   # made by tools/cefr.py
     scale = {"levels": [{k: lv[k] for k in ("name", "desc", "median", "theta")} for lv in cefr["levels"]],
              "native": {"theta": cefr["native"]["theta"]}}
-    out = {"start": START, "tz": "Asia/Riyadh", "count": len(entries), "scale": scale, "entries": entries}
+    # one file per full entry; the index carries what lists and picks need, plus a hash so a changed entry is refetched
+    edir = ROOT / "entries"
+    edir.mkdir(exist_ok=True)
+    index, keep = [], set()
+    for e in entries:
+        body = json.dumps(e, ensure_ascii=False, separators=(",", ":"))
+        f = edir / f"{e['id']}.json"
+        if not f.exists() or f.read_text(encoding="utf-8") != body:
+            f.write_text(body, encoding="utf-8")
+        keep.add(f.name)
+        item = {k: e[k] for k in INDEX_FIELDS if e.get(k) is not None}
+        uk = {k: e["uk"][k] for k in ("term", "meaning") if k in e.get("uk", {})}
+        if uk:
+            item["uk"] = uk
+        item["h"] = hashlib.sha1(body.encode("utf-8")).hexdigest()[:8]
+        index.append(item)
+    for f in edir.glob("*.json"):
+        if f.name not in keep:
+            f.unlink()                     # an entry taken out of the list
+    out = {"start": START, "tz": "Asia/Riyadh", "count": len(entries), "scale": scale, "entries": index}
     (ROOT / "words.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (ROOT / "calibration.json").write_text(json.dumps({"version": 1, "bank": bank, "fakes": cal["fakes"]},
                                                      ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     words = [e for e in entries if e["kind"] == "word"]
     per = {b: sum(1 for e in words if e["band"] == b) for b in range(1, 8)}
     reg = {r: sum(1 for e in entries if e["region"] == r) for r in ("both", "us", "uk")}
-    print(f"words.json: {len(entries)} entries ({len(words)} words, {len(entries) - len(words)} phrases); words per band {per}; region {reg}")
+    size = (ROOT / "words.json").stat().st_size
+    print(f"words.json: {len(entries)} entries ({len(words)} words, {len(entries) - len(words)} phrases), {size // 1024} KB index "
+          f"+ entries/; words per band {per}; region {reg}")
     print(f"calibration.json: {len(bank)} headwords, per band {counts}; {len(cal['fakes'])} made-up words")
 
 if __name__ == "__main__":

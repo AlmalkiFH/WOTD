@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
-"""Weekly top-up of the WOTD word list. See docs/REFILL.md for the whole procedure.
+"""Daily top-up of the WOTD word list. docs/REFILL.md is the procedure; docs/WRITER.md is the writing brief.
 
-  python3 tools/refill.py plan     work out how many entries to write this week and shortlist candidates
-  python3 tools/refill.py merge    check the entries written into refill/incoming.json and add them to the list
+  python3 tools/refill.py plan [--words N] [--phrases N]   what to write today, level by level, with a shortlist
+  python3 tools/refill.py merge                            check refill/incoming.json and add it to the list
 
-plan reads the reader's level from refill/status.json (the alert service's GET /reader, saved by the session) or,
-if that is missing, from data/reader.json. It counts the unseen entries near the reader's level ("stock"), decides
-how many to write so about six weeks stay in stock, and shortlists candidate words from data/bank.json near the
-level, drawn at random with more weight on useful-looking words, each checked against Wiktionary (kaikki.org):
-words that Wiktionary marks archaic, obsolete, rare, slang or offensive, or that are mostly specialist terms, are
-dropped before the writer sees them. Words the reader asked for come first.
+The plan shares a day's writing over the seven level bands (1 = B1 words ... 4 = C2 ... 7 = rare words natives know):
+  1. Requests first: words readers asked for that aren't written yet, on top of the quota.
+  2. Seed: any band with fewer than SEED words (or SEED_PHRASES phrases) is filled first, emptiest first, so a new
+     reader at any level has about three weeks of words on day one. While any band is short, the quota doubles.
+  3. Follow readers: the rest goes where readers are: refill/levels.json (the alert service's GET /levels, how many
+     readers sit at each band, no identities) or, failing that, the one reader in refill/status.json or
+     data/reader.json. Each reader counts half for their own band and a quarter for each band either side.
+Within a band, candidates come from data/bank.json in its priority order, each checked against Wiktionary: words
+Wiktionary marks archaic, obsolete, rare, slang or offensive, alternative spellings, and mostly specialist terms are
+dropped before the writer sees them. Every phone picks from the same written entries, so a word written for one
+reader is ready for every reader at that level: the writing grows with the number of levels, not of people.
+
+The writer turns refill/plan.json into refill/incoming.json by docs/WRITER.md: today a scheduled Claude session;
+later tools/write_api.py (the Claude API) with the same brief, without changing anything else.
 """
-import json, math, random, re, subprocess, sys, datetime
+import json, re, subprocess, sys, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,13 +28,20 @@ from sources import grounding          # noqa: E402
 from region import similarity          # noqa: E402
 
 REFILL = ROOT / "refill"
-STOCK_WEEKS, PER_WEEK, MAX_BATCH = 6, 7, 14
+BANDS = range(1, 8)
+SEED, SEED_PHRASES = 21, 6             # per band: three weeks of words, a phrase every fourth day
+DAILY_WORDS, DAILY_PHRASES = 8, 2      # a normal day; doubled while any band is below its seed
+SHORTLIST, LOOKUPS = 3, 60             # candidates offered per word to write (4 in band 7); Wiktionary checks per band
 BAD_LABELS = {"archaic", "obsolete", "dated", "rare", "slang", "vulgar", "offensive", "derogatory"}
+NOT_A_HEADWORD = re.compile(r"^(alternative (form|spelling)|misspelling|obsolete|archaic|nonstandard|eye dialect)", re.I)
 
 def coord(e):
     if e.get("level") is not None:
         return e["level"]
     return (4.6 - e["fz"]) / 0.4 if e.get("fz") is not None else None
+
+def band_of(c):
+    return max(1, min(7, round(c)))
 
 def reader():
     st = REFILL / "status.json"
@@ -39,68 +54,120 @@ def reader():
     r["source"] = "data/reader.json (fallback)"
     return r
 
+def demand(r):
+    """band -> weight: where readers' daily words come from."""
+    lv = REFILL / "levels.json"
+    counts, source = {}, ""
+    if lv.exists():
+        counts = {int(k): v for k, v in (json.loads(lv.read_text()).get("bands") or {}).items() if v}
+        source = "alert service (GET /levels)"
+    if not counts:
+        theta = float(4.0 if r.get("theta") is None else r["theta"])
+        counts, source = {band_of(theta + 0.5): 1}, r["source"]
+    w = {b: 0.0 for b in BANDS}
+    for b, n in counts.items():
+        for d, share in ((0, 0.5), (-1, 0.25), (1, 0.25)):
+            w[max(1, min(7, b + d))] += n * share
+    return w, counts, source
+
+def allocate(total, short, weights):
+    """Share `total` items: bands short of their seed first (most short first), the rest by weight."""
+    alloc, left, short = {b: 0 for b in BANDS}, total, {b: n for b, n in short.items() if n > 0}
+    while left and short:
+        b = max(short, key=lambda k: (short[k], -k))
+        alloc[b] += 1; short[b] -= 1; left -= 1
+        if short[b] <= 0:
+            del short[b]
+    tw = sum(weights.values())
+    if left and tw:
+        raw = {b: left * w / tw for b, w in weights.items()}
+        base = {b: int(v) for b, v in raw.items()}
+        for b in sorted(raw, key=lambda k: raw[k] - base[k], reverse=True)[: left - sum(base.values())]:
+            base[b] += 1
+        for b, n in base.items():
+            alloc[b] += n
+    return {b: n for b, n in alloc.items() if n}
+
+def unsuitable(g):
+    main = g["senses"][:4]
+    first = " ".join(s["gloss"] for s in main[:2])
+    return (not g["found"]) or (set(g["labels"]) & BAD_LABELS and len(main) <= 2) or \
+        (main and sum(1 for s in main if s.get("topics")) > len(main) / 2) or \
+        bool(main and NOT_A_HEADWORD.match(main[0]["gloss"])) or \
+        any(t in ("alt-of", "misspelling", "form-of") for s in main[:1] for t in s.get("tags", [])) or \
+        "Alternative form of" in first[:40]
+
+def arg(name, default):
+    if name in sys.argv:
+        return int(sys.argv[sys.argv.index(name) + 1])
+    return default
+
 def plan():
     REFILL.mkdir(exist_ok=True)
     words = json.loads((ROOT / "words.json").read_text())
     entries = words["entries"]
     bank = json.loads((ROOT / "data/bank.json").read_text())
     rejected = set(json.loads((ROOT / "data/rejected.json").read_text())) if (ROOT / "data/rejected.json").exists() else set()
-    cal = json.loads((ROOT / "calibration.json").read_text())
+    fakes = set(json.loads((ROOT / "calibration.json").read_text())["fakes"])
     r = reader()
-    theta, region = float(4.0 if r.get("theta") is None else r["theta"]), r.get("region", "us")
-    mu = min(7, theta + 0.5)
-    seen = set(r.get("seen", [])) | set(r.get("skipped", []))
-    mine = [e for e in entries if e.get("region", "both") in ("both", region)]
-    stock = [e for e in mine if e["id"] not in seen and coord(e) is not None and abs(coord(e) - mu) <= 1.0]
-    target = STOCK_WEEKS * PER_WEEK
-    n = max(PER_WEEK, min(MAX_BATCH, target - len(stock)))
-    have_terms = {e["term"].lower() for e in entries} | {e.get("uk", {}).get("term", "").lower() for e in entries}
-    requests = [t for t in r.get("requests", []) if t.lower() not in have_terms]
-    n_phrases = round(n * 0.3)
-    n_words = max(0, n - n_phrases - len(requests))
+    weights, readers, source = demand(r)
 
-    # candidates near the level: weight = closeness to the delivery point x usefulness score; drawn without replacement
-    rnd = random.Random(datetime.date.today().isoformat())
-    pool = [b for b in bank if b["w"] not in have_terms and b["w"] not in rejected and b["w"] not in cal["fakes"]
-            and abs((4.6 - b["fz"]) / 0.4 - mu) <= 1.5]
-    def weight(b):
-        c = (4.6 - b["fz"]) / 0.4
-        return math.exp(-((c - mu) ** 2) / (2 * 0.7 ** 2)) * math.exp(b["s"] / 2)
-    shortlist, tries = [], 0
-    want = min(25, max(3 * n_words, 12))
-    while len(shortlist) < want and pool and tries < 6 * want + 40:
-        tries += 1
-        ws = [weight(b) for b in pool]
-        x, acc = rnd.random() * sum(ws), 0
-        for i, w in enumerate(ws):
-            acc += w
-            if acc >= x:
-                b = pool.pop(i)
+    stock_w = {b: sum(1 for e in entries if e["kind"] == "word" and coord(e) is not None and band_of(coord(e)) == b) for b in BANDS}
+    stock_p = {b: sum(1 for e in entries if e["kind"] == "phrase" and coord(e) is not None and band_of(coord(e)) == b) for b in BANDS}
+    seeding = any(stock_w[b] < SEED for b in BANDS) or any(stock_p[b] < SEED_PHRASES for b in BANDS)
+    n_words = arg("--words", DAILY_WORDS * (2 if seeding else 1))
+    n_phrases = arg("--phrases", DAILY_PHRASES * (2 if seeding else 1))
+    alloc_w = allocate(n_words, {b: SEED - stock_w[b] for b in BANDS}, weights)
+    alloc_p = allocate(n_phrases, {b: SEED_PHRASES - stock_p[b] for b in BANDS}, weights)
+
+    have = {e["term"].lower() for e in entries} | {e.get("uk", {}).get("term", "").lower() for e in entries}
+    asked = list(r.get("requests", []))
+    if (REFILL / "requests.json").exists():                 # the scale-up path: every reader's requests, pooled
+        asked += json.loads((REFILL / "requests.json").read_text())
+    requests = []
+    for t in asked:
+        t = (t.get("term") if isinstance(t, dict) else t or "").strip()
+        if t and t.lower() not in have and t.lower() not in [x.lower() for x in requests]:
+            requests.append(t)
+
+    candidates, looked = {}, 0
+    for b, n in sorted(alloc_w.items()):
+        want, out, tries = n * (SHORTLIST + (1 if b == 7 else 0)), [], 0
+        for x in bank:                                      # bank is in priority order within each band
+            if x["b"] != b or x["w"] in have or x["w"] in rejected or x["w"] in fakes:
+                continue
+            if len(out) >= want or tries >= LOOKUPS:
                 break
-        g = grounding(b["w"])
-        main = g["senses"][:4]
-        bad = (not g["found"]) or (set(g["labels"]) & BAD_LABELS and len(main) <= 2) or \
-              (main and sum(1 for s in main if s.get("topics")) > len(main) / 2)
-        if bad:
-            continue
-        b = dict(b, wiktionary=g, step=round((4.6 - b["fz"]) / 0.4, 2))
-        shortlist.append(b)
-    req_ground = [{"term": t, "wiktionary": grounding(t)} for t in requests]
+            tries += 1; looked += 1
+            g = grounding(x["w"])
+            if unsuitable(g):
+                continue
+            out.append(dict(x, wiktionary=g, step=round((4.6 - x["fz"]) / 0.4, 2)))
+        candidates[str(b)] = out
+
     out = {
-        "date": datetime.date.today().isoformat(), "reader": {k: r.get(k) for k in ("theta", "sigma", "region", "ratings", "source")},
-        "delivery_point": round(mu, 2), "stock_near_level": len(stock), "stock_target": target,
-        "write": {"total": n + len(requests), "requested": len(requests), "words": n_words, "phrases": n_phrases},
-        "requests": req_ground, "candidates": shortlist,
-        "phrase_guidance": f"Write {n_phrases} phrases near step {round(mu)}: idioms, phrasal verbs or fixed expressions a professional would "
-                           f"use in emails, meetings or conversation. At least one should be specific to {'British' if region == 'uk' else 'American'} "
-                           f"English (set its region), the rest used in both. Each must have a Wiktionary entry.",
+        "date": datetime.date.today().isoformat(),
+        "readers": {"source": source, "bands": {str(k): v for k, v in sorted(readers.items())}},
+        "stock": {"words": {str(b): stock_w[b] for b in BANDS}, "phrases": {str(b): stock_p[b] for b in BANDS}},
+        "seed": {"words": SEED, "phrases": SEED_PHRASES, "seeding": seeding},
+        "write": {"total": n_words + n_phrases + len(requests), "requested": len(requests),
+                  "words": {str(b): n for b, n in sorted(alloc_w.items())},
+                  "phrases": {str(b): n for b, n in sorted(alloc_p.items())}},
+        "requests": [{"term": t, "wiktionary": grounding(t)} for t in requests],
+        "candidates": candidates,
+        "phrase_guidance": "For each band in write.phrases, write that many idioms, phrasal verbs or fixed expressions "
+                           "at that level (set \"level\" to the band). Across a week, mix American-only, British-only "
+                           "and shared phrases; most should be used in both varieties. Each must have a Wiktionary entry.",
     }
     (REFILL / "plan.json").write_text(json.dumps(out, ensure_ascii=False, indent=1))
-    print(f"reader: level {theta} ({r['source']}), {region.upper()} English; delivery point {mu:.2f}")
-    print(f"stock near the level: {len(stock)} unseen entries (target {target}) -> write {n + len(requests)} this week: "
-          f"{len(requests)} requested, {n_words} words, {n_phrases} phrases")
-    print(f"shortlist ({len(shortlist)}): " + ", ".join(f"{b['w']} ({b['step']})" for b in shortlist))
-    print("plan written to refill/plan.json")
+    print(f"readers: {source}; bands {out['readers']['bands']}")
+    print("written so far, words per band: " + ", ".join(f"{b}: {stock_w[b]}" for b in BANDS)
+          + "; phrases: " + ", ".join(f"{b}: {stock_p[b]}" for b in BANDS))
+    print(f"{'seeding (quota doubled): ' if seeding else ''}write {out['write']['total']} today: {len(requests)} requested, "
+          f"words {out['write']['words']}, phrases {out['write']['phrases']}")
+    for b, xs in candidates.items():
+        print(f"band {b} shortlist ({len(xs)}): " + ", ".join(x["w"] for x in xs))
+    print(f"({looked} Wiktionary checks) plan written to refill/plan.json")
 
 REQUIRED = ["id", "term", "kind", "pos", "ipa", "ipa_uk", "register", "meaning", "pairs", "write", "speak", "confuse", "today"]
 

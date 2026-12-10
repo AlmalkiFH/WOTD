@@ -10,8 +10,9 @@
 //   POST /test         body = { endpoint }                   -> a test alert to that phone (once per 5 min)
 //   POST /rate         body = { client, id, rating }         -> too easy / just right / too obscure, per entry
 //   POST /profile      body = { client, theta, region, ... } -> your level, variety of English, requests and history,
-//                                                              so the weekly top-up writes new words for you
-//   GET  /reader       -> the most recent profile only, compact (read by the weekly top-up)
+//                                                              so the daily top-up writes new words for you
+//   GET  /reader       -> the most recent profile only, compact (read by the daily top-up)
+//   GET  /levels       -> readers per level band, last 30 days, counts only (the daily top-up writes where readers are)
 //   GET  /status       -> subscribers, last day sent, delivery receipts, ratings
 // Only push-service hosts are accepted as endpoints, so the list cannot be abused to send requests elsewhere.
 
@@ -166,6 +167,19 @@ export default {
       return json(env, { subscribers: subs.length, lastday, sending: !!(await env.SUBS.get('job')), lastsend: await env.SUBS.get('lastsend', 'json'),
         delivery: { day: lastday, received: acks.length, first_received: acks[0] || null, last_received: acks[acks.length - 1] || null },
         ratings, profiles });
+    }
+    if (req.method === 'GET' && pathname === '/levels') {
+      // how many readers sit at each level band (where their daily words come from), active in the last 30 days.
+      // Counts only: the daily writer shares out its writing by these, so the list grows where readers are.
+      const since = new Date(Date.now() - 30 * 864e5).toISOString(), bands = {};
+      let readers = 0;
+      for (const k of await listAll(env, 'profile:')) {
+        const p = await env.SUBS.get(k.name, 'json');
+        if (!p || !(p.received >= since) || typeof p.theta !== 'number') continue;
+        const b = String(Math.max(1, Math.min(7, Math.round(p.theta + 0.5))));
+        bands[b] = (bands[b] || 0) + 1; readers++;
+      }
+      return json(env, { readers, since, bands });
     }
     if (req.method === 'GET' && pathname === '/reader') {
       let best = null;

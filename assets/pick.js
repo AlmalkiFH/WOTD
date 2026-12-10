@@ -171,6 +171,17 @@
     for (var i = 0; i < k - 1; i++) if (c < (L[i].median + L[i + 1].median) / 2) return L[i].name;
     return c < L[k - 1].median + (L[k - 1].median - L[k - 2].median) / 2 ? L[k - 1].name : 'beyond C2';
   }
+  // unseen entries near your level (within a step of where your daily words come from): what the daily writer
+  // keeps topped up. Words you skipped or already use don't count.
+  function stockFor(profile, words, history, region) {
+    var mu = deliveryPoint(profile), seen = {}, out = {};
+    (history || []).forEach(function (h) { seen[h.id] = 1; });
+    (profile.used || []).concat(profile.skipped || []).forEach(function (id) { out[id] = 1; });
+    return words.entries.filter(function (e) {
+      var c = coord(e);
+      return regionOk(e, region || 'us') && !seen[e.id] && !out[e.id] && c != null && Math.abs(c - mu) <= 1;
+    }).length;
+  }
   // the CEFR level of the words you get each day, e.g. "C1–C2"
   function dailyLevels(profile, scale) {
     var mu = deliveryPoint(profile), a = wordLevel(mu - 0.5, scale), b = wordLevel(mu + 0.5, scale);
@@ -328,7 +339,7 @@
 
   var api = {
     riyadhDate: riyadhDate, addDays: addDays, dayNumber: dayNumber, entryForDay: entryForDay,
-    BANDS: BANDS, MIN_BAND: MIN_BAND, TEST: TEST, cefr: cefr, cefrX: cefrX, wordLevel: wordLevel, dailyLevels: dailyLevels, bandFz: bandFz, perMillion: perMillion,
+    BANDS: BANDS, MIN_BAND: MIN_BAND, TEST: TEST, cefr: cefr, cefrX: cefrX, wordLevel: wordLevel, dailyLevels: dailyLevels, stockFor: stockFor, bandFz: bandFz, perMillion: perMillion,
     testStart: testStart, testBand: testBand, testNextCard: testNextCard, testAnswer: testAnswer, testUndo: testUndo,
     testDone: testDone, testResult: testResult,
     effectiveEdge: effectiveEdge, deliveryPoint: deliveryPoint, windowFor: windowFor, windowText: windowText,
