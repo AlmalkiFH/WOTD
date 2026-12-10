@@ -144,6 +144,8 @@ mark { background: none; color: inherit; font-style: italic; font-weight: 600; }
 .rate button + button { border-left: 1px solid var(--rule); }
 .rate button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
 .freq { margin: 26px 0 0; font-size: 15px; color: var(--muted); font-style: italic; text-align: center; }
+.nudge-test { margin: 20px 0 0; padding: 10px 14px; font-size: 14px; text-align: center; border: 1px dashed var(--rule); border-radius: 8px; }
+.nudge-test a { color: var(--red); text-decoration: underline; text-underline-offset: 2px; }
 
 /* lists */
 .page-title { font-weight: 600; font-size: 34px; margin: 0 0 4px; }

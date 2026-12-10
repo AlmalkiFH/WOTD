@@ -198,6 +198,7 @@
     h += '<div class="entry-acts"><button class="btn" type="button" data-share="' + e.id + '">' + ICON.share + 'Share</button>'
       + (S.profile ? '<button class="btn" type="button" data-skip="' + e.id + '"' + (opts.isToday ? ' data-today="1"' : '') + '>' + ICON.skip + 'Skip this word</button>' : '') + '</div>';
     if (e.fz != null) h += '<p class="freq">' + perMillionText(e.fz).replace(/^a/, 'A') + ' of English, counting all its forms.</p>';
+    if (!S.profile) h += '<p class="small muted nudge-test">Words are in default order. <a href="#/level">Take the 20-swipe test</a> to match them to your level.</p>';
     return h;
   }
 
