@@ -64,7 +64,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"; git config user.email "41898+github-actions[bot]@users.noreply.github.com"
           git checkout -- push/wrangler.toml
-          git add push/deployed.json && git commit -m "Record WOTD alerts deployment" && git push || echo "nothing to record"
+          git add push/deployed.json && git commit -m "Record WOTD alerts deployment" && { git pull --rebase && git push; } || echo "nothing to record"
       - name: Smoke test (a new workers.dev address can take a few minutes)
         continue-on-error: true
         run: |
