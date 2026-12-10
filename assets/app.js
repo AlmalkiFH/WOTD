@@ -180,14 +180,31 @@
   }
 
   // ---------- the level scale ----------
+  // Your level on the CEFR scale (A1 to C2, then the native-speaker range), the scale TOEFL and IELTS map to. Levels
+  // you have reached are filled; the one you are working through is filled part way.
+  var CELLS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'Native'];
+  function levelOf(prof) { return DATA && DATA.scale ? P.cefr(P.effectiveEdge(prof), DATA.scale) : null; }
+  function towards(c) {
+    if (!c.next) return '';
+    var pct = Math.min(90, Math.round(c.pct * 10) * 10);
+    return pct ? 'about ' + pct + '% of the way to ' + c.next : 'next: ' + c.next;
+  }
+  function levelText(c) { var t = towards(c); return c.code + (t ? ', ' + t : ''); }
   function scaleHTML(prof) {
-    var w = P.windowFor(prof), E = P.effectiveEdge(prof), txt = P.windowText(prof), cells = '';
-    for (var b = 1; b <= P.BANDS; b++) cells += '<span class="cell' + (b >= w[0] && b <= w[1] ? ' on' : '') + '"></span>';
-    var left = ((E - 0.5) / P.BANDS) * 100;
-    return '<div class="scale" role="img" aria-label="Your level: ' + E.toFixed(1) + ' of 7.">'
-      + '<div class="cells">' + cells + '<span class="marker" style="left:' + left.toFixed(1) + '%"></span></div>'
-      + '<div class="ends"><span>More common</span><span>Rarer</span></div></div>'
-      + '<p class="scale-note">Level ' + E.toFixed(1) + ' of 7. Daily words come from around steps ' + w[0] + '&ndash;' + w[1] + ': words used about ' + txt.from + '&ndash;' + txt.to + ' times per million words of English.</p>';
+    var c = levelOf(prof); if (!c) return '';
+    var x = Math.min(c.x, 7), txt = P.windowText(prof), daily = P.dailyLevels(prof, DATA.scale), cells = '';
+    CELLS.forEach(function (n, i) { cells += '<span class="cell"><i style="width:' + Math.round(Math.max(0, Math.min(1, x - i)) * 100) + '%"></i></span>'; });
+    // the word list is written for advanced learners; say so if your level is well below where it starts
+    var easiest = Math.min.apply(null, DATA.entries.map(P.coord).filter(function (v) { return v != null; }));
+    var below = P.deliveryPoint(prof) < easiest - 0.75;
+    return '<div class="lvl"><p class="lvl-code">' + esc(c.code) + '</p><p class="lvl-desc">' + esc(c.desc)
+      + (towards(c) ? ' &middot; ' + esc(towards(c)) : '') + '</p></div>'
+      + '<div class="scale" role="img" aria-label="Your level: ' + esc(levelText(c)) + '.">'
+      + '<div class="cells">' + cells + '<span class="marker" style="left:' + (x / 7 * 100).toFixed(1) + '%"></span></div>'
+      + '<div class="labels">' + CELLS.map(function (n) { return '<span>' + n + '</span>'; }).join('') + '</div></div>'
+      + '<p class="scale-note">Daily words: ' + (daily.indexOf('beyond') >= 0 ? 'rarer than the C2 word lists' : daily + ' level')
+      + ', used about ' + txt.from + '&ndash;' + txt.to + ' times per million words of English.</p>'
+      + (below ? '<p class="small">WOTD’s word list starts at about ' + P.wordLevel(easiest, DATA.scale) + ', so for now your words will be harder than this.</p>' : '');
   }
   var FLAG = { us: '<span class="flag" aria-hidden="true">🇺🇸</span>', uk: '<span class="flag" aria-hidden="true">🇬🇧</span>' };
   function regionSwitch() {
@@ -335,6 +352,7 @@
     h += '<section class="set"><h2>Your level</h2>';
     if (p) {
       h += scaleHTML(p);
+      h += '<p class="small">CEFR is the scale TOEFL and IELTS scores map to, from A1 (beginner) to C2. You reach a level when you recognise about 80% of its words; the last cell is the native-speaker range.</p>';
       h += '<p class="small">Set on ' + esc(prettyDate(p.at.slice(0, 10))) + ' from 20 swipes'
         + (p.ratings ? '; tuned by ' + p.ratings + (p.ratings === 1 ? ' rating' : ' ratings') : '') + '. Each “too easy”, “just right” or “too obscure” moves it a little, less as it settles.</p>';
       h += wordList('Know it, don’t use it:', p.targetWords);
@@ -351,7 +369,7 @@
     h += '<section class="set"><h2>Daily alert</h2><p class="small">12:30 PM Riyadh time. Turn it on or off with the bell at the top.</p></section>';
     h += '<section class="set"><h2>On iPhone</h2><p class="small">Safari and the Home Screen app keep separate data, so use the one you take alerts in: the Home Screen app.</p></section>';
     h += '<p class="small muted">Your level, history, favourites and sentences are kept on this phone. Your level, ratings and requested words are also sent to the alert service, with no name attached, so new words can be written for your level.</p>';
-    h += '<p class="small muted credits">Version ' + VERSION + '. Word data: Open English WordNet (CC BY 4.0), wordfreq (CC BY-SA 4.0), NAWL and BSL by Browne &amp; Culligan (CC BY-SA 4.0), Wiktionary (CC BY-SA 4.0), ipa-dict (MIT), VarCon. Fonts: EB Garamond (OFL).</p>';
+    h += '<p class="small muted credits">Version ' + VERSION + '. Word data: Open English WordNet (CC BY 4.0), wordfreq (CC BY-SA 4.0), NAWL and BSL by Browne &amp; Culligan (CC BY-SA 4.0), Wiktionary (CC BY-SA 4.0), ipa-dict (MIT), VarCon. CEFR levels: CEFR-J Wordlist 1.5 (Tono Laboratory, TUFS) and Octanove Vocabulary Profile C1/C2 (CC BY-SA 4.0); native-speaker range from Brysbaert et al. (2016). Fonts: EB Garamond (OFL).</p>';
     view.innerHTML = h;
   }
 
@@ -368,7 +386,7 @@
       + '<li><span class="k k-use">&rarr;</span><span><b>Swipe right</b> if you use it.</span></li>'
       + '<li><span class="k k-know">&uarr;</span><span><b>Swipe up</b> if you know it but don’t use it.</span></li>'
       + '<li><span class="k k-unk">&larr;</span><span><b>Swipe left</b> if you don’t know it.</span></li></ul>'
-      + '<p class="small">Two of the 20 are made-up words, as in real vocabulary tests. Claiming to know one moves your level half a step toward more common words.</p>'
+      + '<p class="small">Two of the 20 are made-up words, as in real vocabulary tests. Claiming to know one lowers your level a little, to allow for guessing.</p>'
       + '<p class="acts"><button class="btn primary" type="button" data-test="start">Start</button>'
       + (redo ? '<a class="btn" href="#/settings">Cancel</a>' : '<button class="btn" type="button" data-test="skip">Not now</button>') + '</p></div>';
   }
@@ -450,7 +468,7 @@
       h += '<p class="small">' + (hadToday ? 'Today’s word stays as it is; your new level starts tomorrow.' : 'Your first word at this level is ready now.')
         + ' From here, every rating you give fine-tunes it.</p>';
       h += '<p class="small">Made-up words: <i>' + fk.map(function (f) { return esc(f.w); }).join('</i> and <i>') + '</i>. '
-        + (claimed ? 'You marked ' + (claimed === 1 ? 'one' : 'both') + ' as known, so your level moved ' + (claimed === 1 ? 'half a step' : 'one step') + ' toward more common words.' : 'You spotted both.') + '</p>';
+        + (claimed ? 'You marked ' + (claimed === 1 ? 'one' : 'both') + ' as known, so your level was lowered ' + (claimed === 1 ? 'a little' : 'a bit more') + ' to allow for guessing.' : 'You spotted both.') + '</p>';
       h += wordList('Know it, don’t use it (these come first):', prof.targetWords) + wordList('Don’t know:', prof.unknownWords) + wordList('Use it already (skipped):', prof.usedWords);
       h += '<p class="acts"><a class="btn primary" href="#/today">See today’s word</a><a class="btn" href="#/settings">Settings</a></p>';
       view.innerHTML = h; window.scrollTo(0, 0);
@@ -624,8 +642,9 @@
     var after = P.effectiveEdge(S.profile);
     saveProfile().then(function () {
       if (Math.abs(after - before) < 0.05) return;
-      toast(now ? 'Level ' + (after > before ? 'up' : 'down') + ' to ' + after.toFixed(1) + ' from your rating. It shapes tomorrow’s word.'
-                : 'Rating removed. Level back to ' + after.toFixed(1) + '.');
+      var lv = levelOf(S.profile), t = lv ? levelText(lv) : '';
+      toast(now ? 'Level nudged ' + (after > before ? 'up' : 'down') + (t ? ': ' + t : '') + '. It shapes tomorrow’s word.'
+                : 'Rating removed. Level back to ' + (t || 'where it was') + '.');
     });
   }
   view.addEventListener('input', function (ev) {
@@ -667,7 +686,7 @@
   });
 
   // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '6 · 10 Dec 2026';
+  var VERSION = '7 · 10 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {

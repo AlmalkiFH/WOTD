@@ -25,7 +25,7 @@
   function entryForDay(words, n) { var N = words.entries.length; return words.entries[((Math.max(n, 1) - 1) % N + N) % N]; }
 
   // ---------- bands ----------
-  var BANDS = 7;
+  var BANDS = 7, MIN_BAND = -2;       // the test reaches down to -2 (A1-A2 words); entries and the bank use 1-7
   function bandFz(band) { return 4.6 - 0.4 * band; }                 // middle of a band, on the Zipf scale
   function perMillion(fz) { return Math.pow(10, fz - 3); }
   function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
@@ -39,16 +39,23 @@
     var a = 5 + Math.floor(rnd() * 6), b = a + 3 + Math.floor(rnd() * (17 - a - 3 + 1));
     return { v: 1, trials: [], fakeSlots: [a, Math.min(b, 17)], band: TEST.startBand, redo: null };
   }
-  // the band the next real card is drawn from, worked out again from the answers (so undo is exact)
+  // the band the next real card is drawn from, worked out again from the answers (so undo is exact). Steps are two
+  // bands until your answers first turn round (or the warm-up ends), so a beginner or a native speaker reaches their
+  // level within the warm-up; one band after that.
   function testBand(state) {
-    var b = TEST.startBand;
+    var b = TEST.startBand, n = 0, dir = 0, turned = false;
     state.trials.forEach(function (t) {
       if (t.fake) return;
-      if (t.a === 'use') b = Math.min(BANDS, b + 1);
-      else if (t.a === 'unknown') b = Math.max(1, b - 1);
+      var d = t.a === 'use' ? 1 : t.a === 'unknown' ? -1 : 0;
+      if (d && dir && d !== dir) turned = true;
+      if (d) dir = d;
+      var size = !turned && n < TEST.warmup ? 2 : 1;
+      n++;
+      if (d) b = clamp(b + d * size, MIN_BAND, BANDS);
     });
     return b;
   }
+  function num(x) { return typeof x === 'number' && isFinite(x) ? x : null; }   // band 0 is a real band
   function testNextCard(state, cal, rnd) {
     rnd = rnd || Math.random;
     if (state.redo) return state.redo;                       // after an undo, the same card comes back
@@ -60,10 +67,10 @@
     }
     var want = testBand(state), best = null;
     // the band itself first; if its words have run out, a neighbouring band (either side, at random)
-    for (var d = 0; d <= BANDS && !best; d++) {
+    for (var d = 0; d <= BANDS - MIN_BAND && !best; d++) {
       var sides = d === 0 ? [want] : rnd() < 0.5 ? [want - d, want + d] : [want + d, want - d];
       sides.forEach(function (b) {
-        if (best || b < 1 || b > BANDS) return;
+        if (best || b < MIN_BAND || b > BANDS) return;
         var pool = cal.bank.filter(function (x) { return x.band === b && !used[x.w]; });
         if (pool.length) best = pool[Math.floor(rnd() * pool.length)];
       });
@@ -71,7 +78,8 @@
     return { w: best.w, band: best.band, want: want, id: best.id || null, fake: false };
   }
   function testAnswer(state, card, a) {
-    state.trials.push({ w: card.w, band: card.band || null, want: card.want || card.band || null, id: card.id || null, fake: !!card.fake, a: a });
+    var band = num(card.band), want = num(card.want);
+    state.trials.push({ w: card.w, band: band, want: want != null ? want : band, id: card.id || null, fake: !!card.fake, a: a });
     state.redo = null;
   }
   function testUndo(state) {
@@ -83,10 +91,10 @@
     var real = state.trials.filter(function (t) { return !t.fake; });
     var counted = real.slice(Math.min(TEST.warmup, Math.max(0, real.length - 4)));
     // the staircase's level for each card (normally the card's own band; differs only if that band ran out of words)
-    var mean = counted.reduce(function (s, t) { return s + (t.want || t.band); }, 0) / Math.max(1, counted.length);
+    var mean = counted.reduce(function (s, t) { return s + (num(t.want) != null ? t.want : t.band); }, 0) / Math.max(1, counted.length);
     var fakes = state.trials.filter(function (t) { return t.fake; });
     var claimed = fakes.filter(function (t) { return t.a !== 'unknown'; });
-    var edge = clamp(mean - 0.5 * claimed.length, 1, BANDS);
+    var edge = clamp(mean - 0.5 * claimed.length, MIN_BAND, BANDS);
     function pick(a, key) { return real.filter(function (t) { return t.a === a; }).map(function (t) { return t[key]; }).filter(Boolean); }
     return {
       v: 4, at: new Date().toISOString(), edge: Math.round(edge * 100) / 100, theta: Math.round(edge * 100) / 100, sigma: 0.6,
@@ -102,7 +110,7 @@
   // An entry's place on the 1-7 scale: its frequency band as a continuous number, or a hand-set level (phrases).
   function coord(e) { return e.level != null ? e.level : e.fz != null ? (4.6 - e.fz) / 0.4 : null; }
   function migrate(p) {
-    if (p && p.theta == null) { p.theta = clamp((p.edge || 4) + (p.shift || 0), 1, BANDS); p.sigma = 0.6; }
+    if (p && p.theta == null) { p.theta = clamp((num(p.edge) != null ? p.edge : 4) + (p.shift || 0), MIN_BAND, BANDS); p.sigma = 0.6; }
     // the level is always worked out again from its starting point plus your ratings (one per word), so taking a
     // rating off, putting it back or changing it can never count a word twice
     if (p && p.theta0 == null) { p.theta0 = p.theta; p.sigma0 = p.sigma || 0.6; p.rated = []; }
@@ -125,17 +133,48 @@
     p.rated = list;
     return relevel(p, words);
   }
-  function effectiveEdge(profile) { return clamp(migrate(profile).theta, 1, BANDS); }
-  function deliveryPoint(profile) { return clamp(effectiveEdge(profile) + 0.5, 1, BANDS); }
+  function effectiveEdge(profile) { return clamp(migrate(profile).theta, MIN_BAND, BANDS); }
+  function deliveryPoint(profile) { return clamp(effectiveEdge(profile) + 0.5, MIN_BAND, BANDS); }
   // the steps shown as "your range": about +-0.75 around the delivery point
   function windowFor(profile) {
     var mu = deliveryPoint(profile);
-    return [clamp(Math.round(mu - 0.5), 1, BANDS), clamp(Math.round(mu + 0.5), 1, BANDS)];
+    return [clamp(Math.round(mu - 0.5), MIN_BAND, BANDS), clamp(Math.round(mu + 0.5), MIN_BAND, BANDS)];
   }
   function windowText(profile) {
     var mu = deliveryPoint(profile), hi = perMillion(4.6 - 0.4 * (mu - 0.75)), lo = perMillion(4.6 - 0.4 * (mu + 0.75));
     function f(x) { return x >= 10 ? String(Math.round(x)) : x >= 1 ? (Math.round(x * 10) / 10).toString() : (Math.round(x * 100) / 100).toString(); }
     return { bands: windowFor(profile), from: f(lo), to: f(hi) };
+  }
+
+  // ---------- CEFR: the level in terms anyone can read, from beginner to native speaker ----------
+  // scale = words.json "scale" (data/cefr.json, made by tools/cefr.py): for each CEFR level, the level at which you
+  // recognise 80% of its words, and where an average native speaker sits. Position x: 1 = A1 reached, 2 = A2, ...
+  // 6 = C2, 7 = average native speaker; straight lines between, extended one level's width either side.
+  function cefrX(theta, scale) {
+    var pts = scale.levels.map(function (l, i) { return [l.theta, i + 1]; }).concat([[scale.native.theta, 7]]);
+    var n = pts.length, x = 0;
+    if (theta <= pts[0][0]) x = 1 - (pts[0][0] - theta) / (pts[1][0] - pts[0][0]);
+    else if (theta >= pts[n - 1][0]) x = 7 + (theta - pts[n - 1][0]) / (pts[n - 1][0] - pts[n - 2][0]);
+    else for (var i = 0; i < n - 1; i++) if (theta < pts[i + 1][0]) { x = pts[i][1] + (theta - pts[i][0]) / (pts[i + 1][0] - pts[i][0]); break; }
+    return clamp(x, 0, 8);
+  }
+  function cefr(theta, scale) {
+    var x = cefrX(theta, scale), n = Math.floor(x), f = x - n, L = scale.levels;
+    if (n >= 7) return { x: x, code: 'Native-like', desc: 'Native-speaker range', next: null, pct: null };
+    if (n === 0) return { x: x, code: 'Pre-A1', desc: 'Starter', next: 'A1', pct: f };
+    if (n === 6) return { x: x, code: 'C2', desc: L[5].desc, next: 'the native-speaker range', pct: f };
+    return { x: x, code: L[n - 1].name + (f >= 0.5 ? '+' : ''), desc: L[n - 1].desc, next: L[n].name, pct: f };
+  }
+  // the CEFR level whose words sit nearest a step (judged by the middle of each level's words)
+  function wordLevel(c, scale) {
+    var L = scale.levels, k = L.length;
+    for (var i = 0; i < k - 1; i++) if (c < (L[i].median + L[i + 1].median) / 2) return L[i].name;
+    return c < L[k - 1].median + (L[k - 1].median - L[k - 2].median) / 2 ? L[k - 1].name : 'beyond C2';
+  }
+  // the CEFR level of the words you get each day, e.g. "C1–C2"
+  function dailyLevels(profile, scale) {
+    var mu = deliveryPoint(profile), a = wordLevel(mu - 0.5, scale), b = wordLevel(mu + 0.5, scale);
+    return a === b ? a : a + '\u2013' + b;
   }
 
   // A rating moves your level (Kalman-style: big moves while the level is uncertain, small ones once it has settled).
@@ -152,7 +191,7 @@
     if (Math.abs(c - (p.theta + 0.5)) > 1.25) k /= 2;
     var move = k * (target - p.theta);
     if ((rating === 'easy' && move < 0) || (rating === 'obscure' && move > 0)) move = 0;
-    p.theta = Math.round(clamp(p.theta + clamp(move, -MAX_MOVE, MAX_MOVE), 1, BANDS) * 1000) / 1000;
+    p.theta = Math.round(clamp(p.theta + clamp(move, -MAX_MOVE, MAX_MOVE), MIN_BAND, BANDS) * 1000) / 1000;
     p.sigma = Math.max(SIGMA_MIN, Math.sqrt((1 - k) * s2 + Q));
     p.ratings = (p.ratings || 0) + 1;
     p.moved = Math.round((p.theta - before) * 100) / 100;
@@ -289,7 +328,7 @@
 
   var api = {
     riyadhDate: riyadhDate, addDays: addDays, dayNumber: dayNumber, entryForDay: entryForDay,
-    BANDS: BANDS, TEST: TEST, bandFz: bandFz, perMillion: perMillion,
+    BANDS: BANDS, MIN_BAND: MIN_BAND, TEST: TEST, cefr: cefr, cefrX: cefrX, wordLevel: wordLevel, dailyLevels: dailyLevels, bandFz: bandFz, perMillion: perMillion,
     testStart: testStart, testBand: testBand, testNextCard: testNextCard, testAnswer: testAnswer, testUndo: testUndo,
     testDone: testDone, testResult: testResult,
     effectiveEdge: effectiveEdge, deliveryPoint: deliveryPoint, windowFor: windowFor, windowText: windowText,

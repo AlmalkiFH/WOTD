@@ -20,7 +20,8 @@ from wordfreq import zipf_frequency  # noqa: E402
 
 START = "2026-12-10"          # day 1 (Riyadh date); used before the level test is taken, and for alert day numbers
 REQUIRED = ["id", "term", "kind", "pos", "ipa", "ipa_uk", "register", "meaning", "pairs", "write", "speak", "confuse", "today"]
-MIN_PER_BAND = {1: 6, 2: 10, 3: 10, 4: 10, 5: 10, 6: 10, 7: 6}
+MIN_PER_BAND = {-2: 10, -1: 10, 0: 10, 1: 10, 2: 10, 3: 10, 4: 10, 5: 10, 6: 10, 7: 6}
+TEST_LO = -2                       # the level test's easiest band (A1-A2 words)
 
 # A word spelled the British way (-ise, -yse, -our, -re) is flagged when its American spelling is the more common one.
 CANDIDATE = re.compile(r"\b\w+(?:is(?:e|es|ed|ing|ation|ations)|ys(?:e|es|ed|ing)|our(?:s|ed|ing|able)?|tre|tres)\b", re.I)
@@ -116,14 +117,14 @@ def main():
             problems.append(f"calibration: duplicate {w}")
         seen.add(w)
         if w in pool:                      # same frequency and band as the daily entry
-            item = {"w": w, "fz": pool[w]["fz"], "band": pool[w]["band"], "id": pool[w]["id"]}
+            item = {"w": w, "fz": pool[w]["fz"], "band": band(pool[w]["fz"], TEST_LO), "id": pool[w]["id"]}
         else:
             fz = family_zipf(w)
-            item = {"w": w, "fz": fz, "band": band(fz)}
+            item = {"w": w, "fz": fz, "band": band(fz, TEST_LO)}
         if to_uk(w) != w:
             item["uk"] = to_uk(w)
         bank.append(item)
-    counts = {b: sum(1 for x in bank if x["band"] == b) for b in range(1, 8)}
+    counts = {b: sum(1 for x in bank if x["band"] == b) for b in range(TEST_LO, 8)}
     for b, need in MIN_PER_BAND.items():
         if counts[b] < need:
             problems.append(f"calibration: band {b} has {counts[b]} words, needs {need}")
@@ -138,7 +139,10 @@ def main():
     warn = ipa_warnings(json.loads((ROOT / "data/entries.json").read_text(encoding="utf-8")))
     if warn:
         print("IPA differs from Wiktionary (check these):\n" + "\n".join(warn))
-    out = {"start": START, "tz": "Asia/Riyadh", "count": len(entries), "entries": entries}
+    cefr = json.loads((ROOT / "data/cefr.json").read_text(encoding="utf-8"))   # made by tools/cefr.py
+    scale = {"levels": [{k: lv[k] for k in ("name", "desc", "median", "theta")} for lv in cefr["levels"]],
+             "native": {"theta": cefr["native"]["theta"]}}
+    out = {"start": START, "tz": "Asia/Riyadh", "count": len(entries), "scale": scale, "entries": entries}
     (ROOT / "words.json").write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (ROOT / "calibration.json").write_text(json.dumps({"version": 1, "bank": bank, "fakes": cal["fakes"]},
                                                      ensure_ascii=False, separators=(",", ":")), encoding="utf-8")

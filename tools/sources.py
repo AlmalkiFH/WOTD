@@ -7,6 +7,8 @@
 | ipa-dict (open-dict-data) en_US / en_UK | reference pronunciations for checking | MIT |
 | VarCon (Kevin Atkinson, SCOWL) | American <-> British spellings | permissive (see varcon README) |
 | Wiktionary via kaikki.org (per word, at refill time) | IPA by accent, US/UK usage labels, senses | CC BY-SA 4.0 |
+| CEFR-J Wordlist 1.5 (Tono Laboratory, TUFS), via Open Language Profiles | A1-B2 levels (tools/cefr.py only) | free, cite |
+| Octanove Vocabulary Profile C1/C2 1.0, via Open Language Profiles | C1-C2 levels (tools/cefr.py only) | CC BY-SA 4.0 |
 """
 import json, re, time, urllib.request, urllib.parse
 from pathlib import Path
@@ -19,6 +21,8 @@ URLS = {
     "varcon": "https://raw.githubusercontent.com/en-wl/wordlist/master/varcon/varcon.txt",
     "nawl": "https://www.newgeneralservicelist.com/s/NAWL_12_stats.csv",
     "bsl": "https://www.newgeneralservicelist.com/s/BSL_120_stats.csv",
+    "cefrj": "https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/master/cefrj-vocabulary-profile-1.5.csv",
+    "octanove": "https://raw.githubusercontent.com/openlanguageprofiles/olp-en-cefrj/master/octanove-vocabulary-profile-c1c2-1.0.csv",
 }
 
 def fetch(name):

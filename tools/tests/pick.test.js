@@ -21,9 +21,9 @@ function runTest(answer, r) {
   while (!W.testDone(st)) { const c = W.testNextCard(st, cal, r); W.testAnswer(st, c, answer(c)); }
   return { st, res: W.testResult(st) };
 }
-for (const T of [2.5, 3.5, 4.5, 5.5]) {
+for (const T of [-1.5, -0.5, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5]) {   // beginners (A1-A2) to native speakers
   const errs = [];
-  for (let i = 0; i < 1000; i++) { const r = rng(1000 * T + i); errs.push(runTest(person(T, r), r).res.edge - T); }
+  for (let i = 0; i < 1000; i++) { const r = rng(1000 * (T + 10) + i); errs.push(runTest(person(T, r), r).res.edge - T); }
   const within = errs.filter(e => Math.abs(e) <= 0.5).length / errs.length;
   console.log(`level test, true level ${T}: off by ${mean(errs) >= 0 ? '+' : ''}${mean(errs).toFixed(2)} on average, within half a step in ${(within * 100).toFixed(0)}% of 1000 runs`);
   assert(Math.abs(mean(errs)) < 0.6 && within > 0.5);
@@ -80,6 +80,20 @@ for (const [label, pool] of [['2,000-word test pool', big], ['current 90 entries
   W.updateLevel(p, { fz: 1.8 }, 'obscure');         // a very rare word was too obscure: no move up
   assert(p.theta <= 4.0001);
   console.log('ratings are one-sided where they should be: OK');
+}
+
+// ---- 2b. the CEFR scale ------------------------------------------------------------------------------------------
+{
+  const S = words.scale, xs = [];
+  for (let t = -2; t <= 7.001; t += 0.05) xs.push(W.cefrX(t, S));
+  assert(xs.every((x, i) => i === 0 || x >= xs[i - 1]), 'the CEFR position never goes down as the level goes up');
+  S.levels.forEach((l, i) => assert.strictEqual(+W.cefrX(l.theta, S).toFixed(6), i + 1, l.name + ' starts exactly where its words are 80% recognised'));
+  const show = t => { const c = W.cefr(t, S); return `${t} ${c.code}${c.next ? ` (${Math.round(c.pct * 10) * 10}% to ${c.next})` : ''}`; };
+  console.log('CEFR labels by level: ' + [-2, -0.5, 0.7, 1.5, 2.7, 3.3, 4.1, 4.6, 5.3, 6.95, 7].map(show).join('; '));
+  assert.strictEqual(W.cefr(3.3, S).code, 'B2'); assert.strictEqual(W.cefr(3.3, S).next, 'C1');
+  assert.strictEqual(W.cefr(7, S).code, 'Native-like'); assert.strictEqual(W.cefr(-2, S).code, 'Pre-A1');
+  assert.strictEqual(W.dailyLevels({ theta: 3.3 }, S), 'C1\u2013C2');
+  console.log(`daily words: level 0 -> ${W.dailyLevels({ theta: 0 }, S)}, 3.3 -> ${W.dailyLevels({ theta: 3.3 }, S)}, 6.9 -> ${W.dailyLevels({ theta: 6.9 }, S)}: OK`);
 }
 
 // ---- 3. daily picks ----------------------------------------------------------------------------------------------

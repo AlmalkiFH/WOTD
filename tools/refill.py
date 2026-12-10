@@ -47,7 +47,7 @@ def plan():
     rejected = set(json.loads((ROOT / "data/rejected.json").read_text())) if (ROOT / "data/rejected.json").exists() else set()
     cal = json.loads((ROOT / "calibration.json").read_text())
     r = reader()
-    theta, region = float(r.get("theta") or 4.0), r.get("region", "us")
+    theta, region = float(4.0 if r.get("theta") is None else r["theta"]), r.get("region", "us")
     mu = min(7, theta + 0.5)
     seen = set(r.get("seen", [])) | set(r.get("skipped", []))
     mine = [e for e in entries if e.get("region", "both") in ("both", region)]

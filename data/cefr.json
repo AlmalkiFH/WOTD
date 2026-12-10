@@ -1,0 +1,54 @@
+{
+ "note": "CEFR levels on the step scale (step = (4.6 - family Zipf) / 0.4). theta: the level at which a reader recognises 80% of that level's words (CEFR-J Wordlist 1.5, Tono Laboratory TUFS; Octanove Vocabulary Profile C1/C2 1.0, CC BY-SA 4.0). median: where that level's words sit. native: average 20-year-old native speaker (Brysbaert et al. 2016: 42,000 lemmas), placed with Open English WordNet. Made by tools/cefr.py.",
+ "criterion": 0.8,
+ "levels": [
+  {
+   "name": "A1",
+   "desc": "Beginner",
+   "words": 1040,
+   "median": -1.28,
+   "theta": -0.52
+  },
+  {
+   "name": "A2",
+   "desc": "Elementary",
+   "words": 1194,
+   "median": -0.08,
+   "theta": 0.7
+  },
+  {
+   "name": "B1",
+   "desc": "Intermediate",
+   "words": 2070,
+   "median": 0.85,
+   "theta": 1.47
+  },
+  {
+   "name": "B2",
+   "desc": "Upper intermediate",
+   "words": 2361,
+   "median": 1.9,
+   "theta": 2.69
+  },
+  {
+   "name": "C1",
+   "desc": "Advanced",
+   "words": 905,
+   "median": 3.12,
+   "theta": 4.07
+  },
+  {
+   "name": "C2",
+   "desc": "Proficient",
+   "words": 862,
+   "median": 4.15,
+   "theta": 5.25
+  }
+ ],
+ "native": {
+  "theta": 6.95,
+  "low5_theta": 4.6,
+  "lemmas": 42000,
+  "wordnet_lemmas": 64883
+ }
+}

@@ -11,9 +11,12 @@ from wordfreq import word_frequency
 
 # Bands used by the app. Band 1 = most common, band 7 = rarest. Each band is 0.4 Zipf wide (x2.5 in frequency).
 #   1: >= 4.0   2: 3.6-4.0   3: 3.2-3.6   4: 2.8-3.2   5: 2.4-2.8   6: 2.0-2.4   7: < 2.0
-def band(fz):
+# The level test also uses three easier bands for beginners (lo=-2):  0: 4.4-4.8   -1: 4.8-5.2   -2: >= 5.2
+# Roughly, by the CEFR word lists (tools/cefr.py): bands -2..-1 hold A1-A2 words, 0 A2-B1, 1 B1, 2 B2, 3 C1, 4 C2,
+# 5-7 words past the C2 lists that native speakers know.
+def band(fz, lo=1):
     k = math.ceil((4.4 - fz) / 0.4 - 1e-9)
-    return max(1, min(7, k))
+    return max(lo, min(7, k))
 
 IRREGULAR = {
     "forgo": ["forgoes", "forgoing", "forwent", "forgone"],
