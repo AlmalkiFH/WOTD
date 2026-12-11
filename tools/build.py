@@ -9,10 +9,12 @@
 - Checks every entry has the fields the app needs, ids are unique, and spelling stays American.
 - Adds each single word's word-family frequency ("fz", Zipf scale) and band (1 = most common .. 7 = rarest).
   The app picks daily words by band; see tools/freq.py for how frequency is counted.
+- Gives each entry its sense ID ("sid", data/aliases.json; tools/migrate_ids.py), difficulty "b" on the level scale
+  and Everyday worthiness "W" (tools/score.py), and runs the offline content checks (tools/check_content.py).
 - Builds the level-test bank: every headword with its frequency and band (and the daily entry it matches, if any),
   plus the made-up words. Checks each band has enough words for an adaptive 20-card run.
 
-Usage:  pip install wordfreq  &&  python3 tools/build.py
+Usage:  pip install wordfreq wn numpy pandas openpyxl  &&  python3 tools/build.py
 """
 import hashlib, json, re, sys
 from pathlib import Path
@@ -24,10 +26,11 @@ from region import uk_version, american_left, to_uk, similarity  # noqa: E402
 from wordfreq import zipf_frequency  # noqa: E402
 
 START = "2026-12-10"          # day 1 (Riyadh date); used before the level test is taken, and for alert day numbers
-REQUIRED = ["id", "term", "kind", "pos", "ipa", "ipa_uk", "register", "meaning", "pairs", "write", "speak", "confuse", "today"]
+REQUIRED = ["id", "term", "kind", "pos", "ipa", "ipa_uk", "register", "meaning", "pairs", "write", "speak", "confuse", "today",
+            "etymology", "hook", "related", "respell"]          # the last four: entry schema v2 (docs/WRITER.md)
 MIN_PER_BAND = {-2: 10, -1: 10, 0: 10, 1: 10, 2: 10, 3: 10, 4: 10, 5: 10, 6: 10, 7: 6}
 TEST_LO = -2                       # the level test's easiest band (A1-A2 words)
-INDEX_FIELDS = ["id", "term", "kind", "pos", "fz", "band", "level", "region", "meaning"]
+INDEX_FIELDS = ["id", "sid", "term", "kind", "pos", "fz", "band", "level", "b", "W", "region", "meaning"]
 
 # A word spelled the British way (-ise, -yse, -our, -re) is flagged when its American spelling is the more common one.
 CANDIDATE = re.compile(r"\b\w+(?:is(?:e|es|ed|ing|ation|ations)|ys(?:e|es|ed|ing)|our(?:s|ed|ing|able)?|tre|tres)\b", re.I)
@@ -45,7 +48,7 @@ def entries_problems(entries):
     ids, problems = set(), []
     for i, e in enumerate(entries, 1):
         for k in REQUIRED:
-            if not e.get(k):
+            if not e.get(k) and not (k == "respell" and e.get("kind") == "phrase"):
                 problems.append(f"#{i} {e.get('id')}: missing {k}")
         if e.get("id") in ids:
             problems.append(f"#{i}: duplicate id {e['id']}")
@@ -64,6 +67,9 @@ def entries_problems(entries):
             problems.append(f"#{i} {e['id']}: phrases need a level (1-7)")
         text = " ".join([e.get("meaning", ""), e.get("write", ""), e.get("speak", ""), e.get("today", ""),
                          (e.get("confuse") or {}).get("note", "")])
+        if e.get("id"):
+            from check_content import check
+            problems += [f"#{i} {e['id']}: {x}" for x in check(e, online=False) if not x.startswith("missing ")]
         if "British" not in text:
             for m in CANDIDATE.finditer(text):
                 us = american(m.group(0))
@@ -140,6 +146,23 @@ def main():
     if len(cal["fakes"]) < 6:
         problems.append("calibration: needs at least 6 fake words")
 
+    if problems:
+        print("\n".join(problems)); sys.exit(1)
+    # sense IDs (new entries get one; existing ones never change), then difficulty b and Everyday worthiness W
+    from migrate_ids import aliases
+    sids = aliases()
+    from score import score_all
+    recs, _ = score_all()
+    for e in entries:
+        e["sid"] = sids[e["id"]]
+        r = recs.get(e["sid"], {})
+        if "b" in r:
+            e["b"] = r["b"]
+        w = (r.get("tracks") or {}).get("everyday", {}).get("W")
+        if w is not None:
+            e["W"] = w
+        if r.get("S") == 0:
+            problems.append(f"{e['id']}: fails the safety gate ({', '.join(r.get('safe_tags') or ['blocklist'])})")
     if problems:
         print("\n".join(problems)); sys.exit(1)
     warn = ipa_warnings(json.loads((ROOT / "data/entries.json").read_text(encoding="utf-8")))

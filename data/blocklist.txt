@@ -1,0 +1,3 @@
+# Words that may never be a daily word, on top of the LDNOOBW list (fetched by tools/sources.py) and every
+# Wiktionary sense tagged vulgar, offensive, derogatory, ethnic or slur. One word per line; # starts a comment.
+# Add a word here when a reader report or the review agent finds a problem the tags missed.

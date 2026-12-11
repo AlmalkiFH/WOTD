@@ -1,0 +1,37 @@
+{
+ "lemmas": 42807,
+ "with_prevalence": 36546,
+ "linking": {
+  "alpha": 7.431,
+  "beta": 2.536,
+  "ceiling_b": 1.092
+ },
+ "heldout": {
+  "n": 7192,
+  "spearman_ridge": 0.961,
+  "spearman_freq": 0.891,
+  "auc_hard_ridge": 0.945,
+  "auc_hard_freq": 0.837,
+  "mae_ridge": 0.517,
+  "mae_freq": 0.828
+ },
+ "fallback": "ridge",
+ "cefr_listed": 6782,
+ "overrides": 1,
+ "b_quantiles": {
+  "5": 0.41,
+  "25": 2.0,
+  "50": 3.55,
+  "75": 5.65,
+  "95": 7.76
+ },
+ "examples": {
+  "en:dinosaur:n:1": 0.18,
+  "en:candid:adj:1": 2.13,
+  "en:sanguine:adj:1": 4.25,
+  "en:table:v:1": 3.5,
+  "en:table:n:1": -0.97,
+  "en:tepid:adj:1": 3.89,
+  "en:ubiquitous:adj:1": 3.03
+ }
+}

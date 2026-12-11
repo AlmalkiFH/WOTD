@@ -1,0 +1,62 @@
+{
+ "note": "Each track is a filter over the same sense bank plus scoring weights (design: 'List types' and 'Worthiness'). Bounds are inclusive; null = no bound. Prevalence (pk) bounds apply only to words that have prevalence data. tools/score.py reads this file.",
+ "everyday": {
+  "name": "Everyday",
+  "fz": [
+   2.5,
+   4.5
+  ],
+  "pk": [
+   0.5,
+   0.995
+  ],
+  "pos": [
+   "n",
+   "v",
+   "adj",
+   "adv",
+   "phrase"
+  ],
+  "max_sense": 2,
+  "u_center": 3.5,
+  "u_width": 0.6,
+  "weights": {
+   "U": 0.4,
+   "D": 0.25,
+   "T": 0.25,
+   "F": 0.1
+  },
+  "why_pk_max": "The design caps Everyday at 95% prevalence. Aptly's readers include learners at B1-C1, whose words most natives know, so the cap is 99.5% (words nearly every native knows are still left out).",
+  "b_min": 0.7,
+  "why_b_min": "Below A2 (b 0.7) a word is too basic to be a daily word; this also drops common words that have no prevalence data (numbers, weather words)."
+ },
+ "rare": {
+  "name": "Rare and lovely",
+  "fz": [
+   1.0,
+   2.8
+  ],
+  "pk": [
+   0.1,
+   0.6
+  ],
+  "pos": [
+   "n",
+   "v",
+   "adj",
+   "adv"
+  ],
+  "max_sense": 1,
+  "min_ety": 60,
+  "u_center": 1.9,
+  "u_width": 0.6,
+  "weights": {
+   "U": 0.1,
+   "D": 0.55,
+   "T": 0.2,
+   "F": 0.15
+  },
+  "pk_required": true,
+  "why_pk_required": "Rare words without prevalence data are mostly technical or obsolete; requiring it keeps the pool to rare words people were actually tested on."
+ }
+}

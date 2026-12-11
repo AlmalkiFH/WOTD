@@ -1,0 +1,58 @@
+name: Aptly nightly build
+# The design's "one nightly job": rebuild the index and scores from data/, run every test, and commit what changed.
+# Weekly (Sunday) or by hand with rebuild_bank=true it also refetches the open datasets and rebuilds the sense bank
+# (data/senses.jsonl.gz; ~3.5 GB of Wiktionary is downloaded into the runner's cache/ and reduced there).
+on:
+  schedule:
+    - cron: "17 21 * * *"          # 00:17 Riyadh, after the evening top-up
+  workflow_dispatch:
+    inputs:
+      rebuild_bank:
+        description: "Refetch sources and rebuild the sense bank"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: aptly-data
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install
+        run: pip install -q wordfreq wn numpy pandas openpyxl
+      - name: Rebuild the sense bank (Sundays UTC, or by hand)
+        run: |
+          if [ "$(date -u +%u)" = 7 ] || [ "${{ inputs.rebuild_bank }}" = "true" ]; then
+            python3 tools/cefr.py
+            python3 tools/build_senses.py
+          else
+            echo "not today"
+          fi
+      - name: Difficulty report
+        run: python3 tools/difficulty.py > /dev/null
+      - name: Build index, scores and sense IDs
+        run: python3 tools/build.py
+      - name: Tests
+        run: |
+          node tools/tests/pick.test.js
+          python3 tools/tests/refill_test.py
+          python3 tools/tests/bank_test.py
+      - name: Commit changes
+        run: |
+          git config user.name "aptly-nightly"
+          git config user.email "aptly-nightly@users.noreply.github.com"
+          git add data/senses.jsonl.gz data/scores.jsonl.gz data/scores_summary.json data/difficulty_report.json \
+                  data/aliases.json data/cefr.json words.json entries calibration.json
+          if git diff --cached --quiet; then echo "nothing changed"; exit 0; fi
+          git commit -m "Nightly build: scores and index"
+          git push

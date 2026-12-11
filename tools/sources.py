@@ -9,13 +9,29 @@
 | Wiktionary via kaikki.org (per word, at refill time) | IPA by accent, US/UK usage labels, senses | CC BY-SA 4.0 |
 | CEFR-J Wordlist 1.5 (Tono Laboratory, TUFS), via Open Language Profiles | A1-B2 levels (tools/cefr.py only) | free, cite |
 | Octanove Vocabulary Profile C1/C2 1.0, via Open Language Profiles | C1-C2 levels (tools/cefr.py only) | CC BY-SA 4.0 |
+| Word prevalence (Brysbaert, Mandera, McCormick & Keuleers 2019) | share of people who know each of 61,858 words | research data, cite |
+| Age of acquisition (Kuperman, Stadthagen-Gonzalez & Brysbaert 2012), Brysbaert's 2023 OSF file | AoA, syllables | research data, cite |
+| Concreteness (Brysbaert, Warriner & Kuperman 2014) | 1 abstract .. 5 concrete | research data, cite |
+| CMU Pronouncing Dictionary | US syllables and stress | BSD-style |
+| Wiktionary English extract (kaikki.org, wiktextract) | every sense's tags, etymology, IPA, hyphenation | CC BY-SA 4.0 |
+| List of Dirty, Naughty, Obscene and Otherwise Bad Words (LDNOOBW) | blocklist seed for the safety gate | CC BY 4.0 |
+
+Licences, citations and versions for the attribution page are in data/sources.json (the manifest).
 """
-import json, re, time, urllib.request, urllib.parse
+import gzip, json, re, time, urllib.request, urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / "cache"
+# file names for downloads whose URL has no useful extension
+NAMES = {"aoa": "aoa.xlsx", "prevalence": "prevalence.csv", "kaikki": "kaikki-en.jsonl", "ldnoobw": "ldnoobw.txt"}
 URLS = {
+    "prevalence": "https://raw.githubusercontent.com/skedwards88/word_lists/main/raw/brysbaert.txt",
+    "aoa": "https://osf.io/download/6kauf/",
+    "concreteness": "https://raw.githubusercontent.com/ArtsEngine/concreteness/master/Concreteness_ratings_Brysbaert_et_al_BRM.txt",
+    "cmudict": "https://raw.githubusercontent.com/cmusphinx/cmudict/master/cmudict.dict",
+    "kaikki": "https://kaikki.org/dictionary/English/kaikki.org-dictionary-English.jsonl",
+    "ldnoobw": "https://raw.githubusercontent.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words/master/en",
     "ipa_us": "https://raw.githubusercontent.com/open-dict-data/ipa-dict/master/data/en_US.txt",
     "ipa_uk": "https://raw.githubusercontent.com/open-dict-data/ipa-dict/master/data/en_UK.txt",
     "varcon": "https://raw.githubusercontent.com/en-wl/wordlist/master/varcon/varcon.txt",
@@ -26,13 +42,151 @@ URLS = {
 }
 
 def fetch(name):
-    """Download a source once; later calls read the cached copy."""
+    """Download a source once; later calls read the cached copy. Large files stream to disk."""
     CACHE.mkdir(exist_ok=True)
-    path = CACHE / (name + Path(urllib.parse.urlparse(URLS[name]).path).suffix)
+    path = CACHE / NAMES.get(name, name + Path(urllib.parse.urlparse(URLS[name]).path).suffix)
     if not path.exists():
-        with urllib.request.urlopen(URLS[name], timeout=60) as r:
-            path.write_bytes(r.read())
+        tmp = path.with_suffix(path.suffix + ".part")
+        with urllib.request.urlopen(URLS[name], timeout=120) as r, open(tmp, "wb") as f:
+            while True:
+                chunk = r.read(1 << 20)
+                if not chunk:
+                    break
+                f.write(chunk)
+        tmp.rename(path)
     return path
+
+# ---------- psycholinguistic norms (lemma level) ----------
+def prevalence():
+    """word -> (Pknown, prevalence z). The mirror has no header: Word, Pknown, Nobs, Prevalence, FreqZipfUS."""
+    out = {}
+    for line in fetch("prevalence").read_text(encoding="utf-8").splitlines():
+        p = line.strip().split(",")
+        if len(p) >= 4:
+            try:
+                out[p[0].strip().lower()] = (float(p[1]), float(p[3]))
+            except ValueError:
+                pass
+    return out
+
+def aoa():
+    """word -> {'aoa': years, 'syll': syllables, 'dpos': most frequent part of speech in SUBTLEX-US} (None if
+    unknown). Kuperman AoA, from Brysbaert's 2023 file."""
+    import pandas as pd
+    df = pd.read_excel(fetch("aoa"), sheet_name=0)
+    out = {}
+    pos = {"Noun": "n", "Verb": "v", "Adjective": "adj", "Adverb": "adv"}
+    for w, a, al, s, d in zip(df["Word"], df["AoA_Kup"], df["AoA_Kup_lem"], df["Nsyll"], df["Dom_PoS_SUBTLEX"]):
+        if not isinstance(w, str):
+            continue
+        a = a if a == a else al                       # word rating, else the lemma's
+        out[w.strip().lower()] = {"aoa": round(float(a), 2) if a == a else None,
+                                  "syll": int(s) if s == s else None, "dpos": pos.get(d)}
+    return out
+
+def concreteness():
+    """word -> mean concreteness 1 (abstract) .. 5 (concrete), single words only."""
+    out = {}
+    for i, line in enumerate(fetch("concreteness").read_text(encoding="utf-8").splitlines()):
+        p = line.split("\t")
+        if i == 0 or len(p) < 3 or p[1] != "0":
+            continue
+        try:
+            out[p[0].strip().lower()] = float(p[2])
+        except ValueError:
+            pass
+    return out
+
+def cmu():
+    """word -> (syllables, stress pattern) from the first CMU pronunciation."""
+    out = {}
+    for line in fetch("cmudict").read_text(encoding="utf-8", errors="replace").splitlines():
+        p = line.split("#")[0].split()
+        if not p or "(" in p[0]:
+            continue
+        stress = "".join(ch for ph in p[1:] for ch in ph if ch.isdigit())
+        out.setdefault(p[0].lower(), (len(stress), stress))
+    return out
+
+def blocklist():
+    """Words that may never be a daily word: the LDNOOBW list (single words) plus data/blocklist.txt."""
+    out = {l.strip().lower() for l in fetch("ldnoobw").read_text(encoding="utf-8").splitlines() if l.strip() and " " not in l.strip()}
+    p = ROOT / "data" / "blocklist.txt"
+    if p.exists():
+        out |= {l.split("#")[0].strip().lower() for l in p.read_text(encoding="utf-8").splitlines() if l.split("#")[0].strip()}
+    return out
+
+# ---------- Wiktionary, whole English extract, reduced to the facts the scorer needs ----------
+WIKT = ROOT / "cache" / "wikt_facts.jsonl.gz"
+SAFETY_TAGS = {"vulgar", "offensive", "derogatory", "ethnic", "slur"}          # the design's hard gate
+REGISTER_TAGS = {"archaic", "obsolete", "dated", "rare", "literary", "formal", "informal", "colloquial", "slang",
+                 "poetic", "humorous", "euphemistic", "jargon", "nonstandard", "dialectal", "historical"}
+ROOT_TEMPLATES = {"affix", "af", "prefix", "pre", "suffix", "suf", "compound", "com", "confix", "con", "root"}
+EARLIER = {"inh", "inherited", "der", "derived", "bor", "borrowed", "lbor", "learned borrowing", "slbor", "calque", "cal",
+           "inh+", "der+", "bor+", "lbor+"}
+
+def wikt_extract(lemmas=None):
+    """Stream the full kaikki.org English file once and keep, per lemma and part of speech: every sense's tags and
+    topics, the etymology (text, root/affix parts, source languages), US/UK IPA and hyphenation. Written to
+    cache/wikt_facts.jsonl.gz (about 1% of the 3.4 GB download). `lemmas`: only keep these (lowercase)."""
+    if WIKT.exists():
+        return WIKT
+    src = fetch("kaikki")
+    tmp = WIKT.with_suffix(".part")
+    with open(src, encoding="utf-8") as f, gzip.open(tmp, "wt", encoding="utf-8") as out:
+        for line in f:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            w = (e.get("word") or "").strip()
+            if not w or e.get("lang_code") != "en" or (lemmas is not None and w.lower() not in lemmas):
+                continue
+            senses = []
+            for s in e.get("senses", []) or []:
+                if "form-of" in (s.get("tags") or []) or s.get("form_of") or s.get("alt_of"):
+                    continue
+                senses.append({"t": sorted(set(s.get("tags") or [])), "c": sorted(set(s.get("topics") or []) | set(s.get("raw_tags") or [])),
+                               "g": ((s.get("glosses") or [""])[0])[:160]})
+            if not senses:
+                continue
+            roots, etyma, pie = [], [], []
+            for t in e.get("etymology_templates") or []:
+                name, args = t.get("name"), t.get("args") or {}
+                if name == "root":
+                    pie += [v for k, v in sorted(args.items()) if k.isdigit() and int(k) >= 3 and v]
+                elif name in ROOT_TEMPLATES:
+                    roots += [v for k, v in sorted(args.items()) if k.isdigit() and k != "1" and v]
+                elif name in EARLIER and args.get("2"):
+                    etyma.append([args["2"], args.get("3") or ""])
+            ipa_us, ipa_uk = [], []
+            for s in e.get("sounds") or []:
+                ipa, tags = s.get("ipa"), set(s.get("tags") or [])
+                if not ipa:
+                    continue
+                if tags & US_TAGS or not tags:
+                    ipa_us.append(ipa)
+                if tags & UK_TAGS or not tags:
+                    ipa_uk.append(ipa)
+            hy = [h.get("parts") for h in (e.get("hyphenations") or []) if isinstance(h, dict) and h.get("parts")]
+            if not hy and e.get("hyphenation"):
+                hy = [e["hyphenation"][0].split("-") if isinstance(e["hyphenation"][0], str) else e["hyphenation"][0]]
+            out.write(json.dumps({"w": w, "pos": e.get("pos"), "senses": senses,
+                                  "ety": (e.get("etymology_text") or "")[:400], "roots": roots[:6],
+                                  "etyma": etyma[:6], "pie": pie[:3],
+                                  "us": ipa_us[:2], "uk": ipa_uk[:2], "hy": hy[0] if hy else None},
+                                 ensure_ascii=False) + "\n")
+    tmp.rename(WIKT)
+    return WIKT
+
+def wikt_facts():
+    """lemma (lowercase) -> list of the per-POS records written by wikt_extract()."""
+    out = {}
+    with gzip.open(wikt_extract(), "rt", encoding="utf-8") as f:
+        for line in f:
+            r = json.loads(line)
+            out.setdefault(r["w"].lower(), []).append(r)
+    return out
 
 def ipa_dict(name):
     """word -> list of IPA strings (as given by ipa-dict; used for checking, not for display)."""

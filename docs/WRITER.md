@@ -11,8 +11,11 @@ instructions. Keep it the single source: change the rules here, not in the scrip
 - `requests`: words readers asked for that aren't in the list yet, with Wiktionary data. Write all of them, unless a
   request is not real English or is offensive (say so in the report and add it to `refill/rejected.json`).
 - `write.words`: how many words to write in each level band, and `candidates`: a shortlist per band from the word
-  bank, best first, each with WordNet's meaning (`g`), frequency (`fz`, `step`) and Wiktionary data (IPA by accent,
-  labels, senses).
+  bank, best first (by Everyday worthiness W), each with WordNet's meaning (`g`), frequency (`fz`, `step`),
+  Wiktionary data (IPA by accent, labels, senses) and `senses`: the word's meanings in the sense bank, each with a
+  sense ID (`sid`, e.g. `en:tepid:adj:1`), its WordNet meaning, difficulty `b` and worthiness `W`. A `sensitive`
+  list on a sense means it touches death, illness, religion, politics and the like: allowed, but choose another
+  meaning or word when one is as good.
 - `write.phrases`: how many phrases to write in each band, chosen by you (see below).
 
 Bands, by the CEFR word lists (tools/cefr.py): 1 = B1 words, 2 = B2, 3 = C1, 4 = C2, 5–7 = rarer than the C2 lists,
@@ -52,14 +55,18 @@ Write the day's entries as a JSON array in `refill/incoming.json`. Match the sty
 `data/entries.json` (read ten of them first). One entry:
 
 ```json
-{"id": "tepid", "term": "tepid", "kind": "word", "pos": "adjective", "ipa": "/ˈtɛpɪd/", "ipa_uk": "/ˈtɛpɪd/",
+{"id": "tepid", "sid": "en:tepid:adj:1", "term": "tepid", "kind": "word", "pos": "adjective", "ipa": "/ˈtɛpɪd/", "ipa_uk": "/ˈtɛpɪd/",
  "register": "neutral",
  "meaning": "Showing little enthusiasm or interest; also, only slightly warm.",
  "pairs": ["a tepid response", "tepid support", "tepid reception", "lukewarm"],
  "write": "The proposal received a tepid response from the steering committee.",
  "speak": "The reaction was pretty tepid, to be honest.",
  "confuse": {"with": "lukewarm", "note": "Lukewarm is the everyday word, for both water and enthusiasm. Tepid is a little more formal and is mostly used for lack of enthusiasm."},
- "today": "Describe a half-hearted response you got as tepid."}
+ "today": "Describe a half-hearted response you got as tepid.",
+ "etymology": "From Latin tepidus, 'lukewarm', from tepere, 'to be slightly warm'.",
+ "hook": "Lets you call a reaction lukewarm without sounding casual: a tepid response.",
+ "related": [{"w": "lukewarm", "rel": "synonym"}, {"w": "enthusiastic", "rel": "antonym"}],
+ "respell": "TEP-id"}
 ```
 
 Rules:
@@ -76,6 +83,26 @@ Rules:
   `speak`: a natural spoken sentence. Both must contain the term in a form the reader will recognise.
 - `confuse`: the near-synonym a learner would otherwise reach for, and the real difference, in one or two sentences.
 - `today`: a one-line prompt to use the word today. `say_note` (optional): a pronunciation tip.
+- `sid`: the sense you wrote about, copied from the candidate's `senses` (`en:<word>:<pos>:<n>`). If none of the
+  listed meanings is the one you wrote, leave `sid` out and the build will match one; never invent a number.
+  Phrases need no `sid`.
+
+Entry schema v2 (Aptly's design: every entry carries a short story and links, written in-house):
+
+- `meaning`: 25 words at most, in plain words: nothing rarer than the word being defined (the build checks that
+  no word in it is rarer than about one in a million words of text).
+- `etymology`: one or two sentences, 6–45 words, on where the word comes from, in your own words. Take the facts
+  from Wiktionary's etymology (in the plan's Wiktionary data, or the word's page) and a second source such as
+  Etymonline; never copy their sentences (the build rejects text that shares over 60% of its word triples with
+  the sources). Say "probably" or "origin uncertain" when the sources do. For phrases, explain the picture behind
+  it (a golf score, a firework, a fishing net) only as far as a source supports.
+- `hook`: one line, 4–25 words: why this word is worth knowing. A surprising origin, a trap it avoids, where
+  people meet it. No hype, no exclamation marks.
+- `related`: 2–3 items `{"w": word, "rel": "synonym" | "antonym" | "same root"}`. Synonyms and antonyms in the
+  sense you wrote; a "same root" word must really share the root (check its etymology).
+- `mnemonic` (optional): a short memory aid, 3–25 words, only when a good one exists.
+- `respell` (words only): plain-English respelling, syllables joined by hyphens, the stressed one in capitals:
+  `KAN-did`, `AN-uh-dyn`, `in-KOH-it`. Match the American IPA.
 - Write in **American spelling**. The British version is made automatically from VarCon. Add a `"uk"` object only
   where British usage really differs (meaning, form, a different example), as in `a-moot-point`, `preempt` and `table`.
 - `"region": "us"` or `"uk"` for phrases mainly used in one variety (Wiktionary labels and usage guides decide);
@@ -88,7 +115,8 @@ Rules:
 Brief for the checker: "Independently fact-check every entry in `refill/incoming.json` (a vocabulary app's new
 entries, American English with British IPA in `ipa_uk`): meaning, both IPAs, register, pairs (genuine
 collocations?), the `write` and `speak` sentences (natural, idiomatic, correct use?), `confuse.note`, `say_note`,
-`region`, `level`, and any `uk` overrides. Verify against Merriam-Webster, Cambridge (UK and US), Oxford Learner's,
+`region`, `level`, any `uk` overrides, and the v2 fields: every claim in `etymology` and `hook`, each `related`
+word and its relation (a 'same root' word must really share the root), `mnemonic`, and `respell` against the IPA. Verify against Merriam-Webster, Cambridge (UK and US), Oxford Learner's,
 Collins or Wiktionary, opening the pages you rely on. Write corrections to `refill/factcheck.json` as
 `{"corrections": [{"id", "field", "old", "new", "reason", "source"}]}`, only for real errors or clearly unnatural
 text." Apply its corrections (or note why not). So far about 1 entry in 7 has needed one: never skip this step.

@@ -1,0 +1,12 @@
+# Sensitive topics: not banned, but every word that touches them is routed to the review agent, which must clear it
+# against the date and the news before it can be a global word (docs/REVIEWER.md, criterion 2).
+# Format: topic: comma-separated patterns. A pattern matches a whole word in the WordNet definition, a Wiktionary
+# topic, or the lemma itself. Lexicographer files can be named with lex: (e.g. lex:noun.body).
+death: death, die, dies, dying, dead, kill, killing, killed, murder, suicide, corpse, funeral, burial, mourning, grave, execution, execute
+violence: violence, violent, war, warfare, weapon, weapons, gun, bomb, attack, assault, torture, terror, terrorism, massacre, military, combat, battle
+illness: disease, illness, cancer, disorder, infection, injury, wound, pain, medical, medicine, pathology, symptom, syndrome, psychiatry, mental
+religion: religion, religious, god, gods, deity, church, mosque, temple, prayer, worship, sacred, holy, sin, theology, christian, islam, islamic, jewish, judaism, hindu, buddhist
+politics: politics, political, government, election, party, nationalism, revolution, regime, propaganda
+body: sex, sexual, sexuality, genital, genitals, excrement, urine, lex:noun.body
+identity: race, racial, ethnic, ethnicity, nationality, caste, gender
+substances: drug, drugs, narcotic, alcohol, alcoholic, intoxicated, addiction, gambling

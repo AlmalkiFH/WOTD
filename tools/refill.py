@@ -11,7 +11,9 @@ The plan shares a day's writing over the seven level bands (1 = B1 words ... 4 =
   3. Follow readers: the rest goes where readers are: refill/levels.json (the alert service's GET /levels, how many
      readers sit at each band, no identities) or, failing that, the one reader in refill/status.json or
      data/reader.json. Each reader counts half for their own band and a quarter for each band either side.
-Within a band, candidates come from data/bank.json in its priority order, each checked against Wiktionary: words
+Within a band, candidates come from data/bank.json, ordered by Everyday worthiness W (data/scores.jsonl.gz, made by
+tools/score.py), with each word's senses (sense ID, meaning, difficulty b, W); words failing the safety gate are left
+out. Each is checked against Wiktionary: words
 Wiktionary marks archaic, obsolete, rare, slang or offensive, alternative spellings, and mostly specialist terms are
 dropped before the writer sees them. Every phone picks from the same written entries, so a word written for one
 reader is ready for every reader at that level: the writing grows with the number of levels, not of people.
@@ -130,11 +132,38 @@ def plan():
         if t and t.lower() not in have and t.lower() not in [x.lower() for x in requests]:
             requests.append(t)
 
+    # v2: each candidate carries its senses from the sense bank (sense ID, WordNet meaning, difficulty b, Everyday
+    # worthiness W); words that fail the safety gate are dropped, and each band's list is ordered by W
+    import gzip
+    gloss, sc = {}, {}
+    with gzip.open(ROOT / "data/senses.jsonl.gz", "rt", encoding="utf-8") as f:
+        for line in f:
+            row = json.loads(line)
+            gloss[row["sid"]] = row["g"]
+    with gzip.open(ROOT / "data/scores.jsonl.gz", "rt", encoding="utf-8") as f:
+        for line in f:
+            rec = json.loads(line)
+            sc.setdefault(rec["lemma"], []).append(rec)
+    def senses_of(w):
+        out = []
+        for rec in sorted(sc.get(w, []), key=lambda r: -((r.get("tracks") or {}).get("everyday", {}).get("W", -1))):
+            ev = (rec.get("tracks") or {}).get("everyday")
+            out.append({"sid": rec["sid"], "meaning": gloss.get(rec["sid"], ""), "b": rec["b"],
+                        "W": ev["W"] if ev else None, "sensitive": rec.get("sens", [])})
+        return out
+    blocked = {w for w, recs in sc.items() if any(r["S"] == 0 for r in recs)}
+    def best_w(x):
+        # best Everyday W among the word's senses; sensitive-topic senses count 0.3 less, and the old bank priority
+        # (professional usefulness, tools/build_bank.py) breaks near-ties
+        ss = [s["W"] - (0.3 if s["sensitive"] else 0) for s in senses_of(x["w"]) if s["W"] is not None]
+        return (max(ss) if ss else -1) + 0.02 * x.get("s", 0)
+    bank = sorted(bank, key=lambda x: (x["b"], -best_w(x)))
+
     candidates, looked = {}, 0
     for b, n in sorted(alloc_w.items()):
         want, out, tries = n * (SHORTLIST + (1 if b == 7 else 0)), [], 0
-        for x in bank:                                      # bank is in priority order within each band
-            if x["b"] != b or x["w"] in have or x["w"] in rejected or x["w"] in fakes:
+        for x in bank:                                      # within each band, best Everyday worthiness first
+            if x["b"] != b or x["w"] in have or x["w"] in rejected or x["w"] in fakes or x["w"] in blocked:
                 continue
             if len(out) >= want or tries >= LOOKUPS:
                 break
@@ -142,7 +171,7 @@ def plan():
             g = grounding(x["w"])
             if unsuitable(g):
                 continue
-            out.append(dict(x, wiktionary=g, step=round((4.6 - x["fz"]) / 0.4, 2)))
+            out.append(dict(x, wiktionary=g, step=round((4.6 - x["fz"]) / 0.4, 2), senses=senses_of(x["w"])[:4]))
         candidates[str(b)] = out
 
     out = {
@@ -169,7 +198,8 @@ def plan():
         print(f"band {b} shortlist ({len(xs)}): " + ", ".join(x["w"] for x in xs))
     print(f"({looked} Wiktionary checks) plan written to refill/plan.json")
 
-REQUIRED = ["id", "term", "kind", "pos", "ipa", "ipa_uk", "register", "meaning", "pairs", "write", "speak", "confuse", "today"]
+REQUIRED = ["id", "term", "kind", "pos", "ipa", "ipa_uk", "register", "meaning", "pairs", "write", "speak", "confuse", "today",
+            "etymology", "hook", "related", "respell"]
 
 def merge():
     inc = REFILL / "incoming.json"
@@ -183,7 +213,7 @@ def merge():
     problems, warnings = [], []
     for e in new:
         for k in REQUIRED:
-            if not e.get(k):
+            if not e.get(k) and not (k == "respell" and e.get("kind") == "phrase"):
                 problems.append(f"{e.get('id')}: missing {k}")
         if e.get("id") in ids or e.get("term", "").lower() in terms:
             problems.append(f"{e.get('id')}: already in the list")
@@ -196,6 +226,9 @@ def merge():
             for mine, refs, label in ((e.get("ipa", ""), g["ipa_us"], "US"), (e.get("ipa_uk", ""), g["ipa_uk"], "UK")):
                 if refs and max(similarity(mine, x) for x in refs) < 0.75:
                     warnings.append(f"{e['id']}: {label} IPA {mine} differs from Wiktionary {refs[:2]}")
+        if e.get("id") and e.get("term"):
+            from check_content import check
+            problems += [f"{e['id']}: {x}" for x in check(e, online=True)]   # lengths, headword, overlap with sources
         ids.add(e.get("id")); terms.add(e.get("term", "").lower())
     if problems:
         print("\n".join(problems)); sys.exit(1)

@@ -8,11 +8,13 @@ workflows. If something is broken, stop and report it.
 ## 1. Set up
 
 ```bash
-pip install --break-system-packages -q wordfreq
+pip install --break-system-packages -q wordfreq wn numpy
 ```
 
-`data/bank.json` (the candidate pool: ~29,500 words from Open English WordNet in level bands 1–7, best first within
-each band) is already in the repo. Rebuild it only if `tools/build_bank.py` changed (`pip install wn` first).
+`data/bank.json` (the candidate pool: ~29,500 words from Open English WordNet in level bands 1–7) and the sense bank
+`data/senses.jsonl.gz` with its scores `data/scores.jsonl.gz` (sense IDs, difficulty, worthiness, safety) are
+already in the repo; don't rebuild them in a top-up. The build gives each new entry its sense ID and scores; it
+downloads Open English WordNet once (`wn`), and falls back to the sense bank if that download fails.
 
 ## 2. Read where the readers are
 
@@ -47,11 +49,14 @@ python3 tools/refill.py merge          # checks, appends to data/entries.json, r
 node tools/tests/pick.test.js          # must pass
 ```
 
-Fix any problem `merge` reports and run it again. Review any pronunciation it flags against Wiktionary.
+Fix any problem `merge` reports and run it again. Review any pronunciation it flags against Wiktionary. `merge` also
+runs `tools/check_content.py` on the new entries (v2 fields present, lengths, plain-word meaning, headword in both
+examples, related words, respelling, and no text copied from WordNet or Wiktionary); fix what it reports.
 
 ## 6. Commit and report
 
-Commit only `data/entries.json`, `data/rejected.json`, `words.json`, `entries/` and `calibration.json`, with the
+Commit only `data/entries.json`, `data/rejected.json`, `data/aliases.json`, `data/scores.jsonl.gz`,
+`data/scores_summary.json`, `data/difficulty_report.json`, `words.json`, `entries/` and `calibration.json`, with the
 message `Daily top-up: N entries (word, word, ...)` and the attribution lines the session asks for, then push to
 `main`. GitHub Pages publishes within a few minutes; phones pick up new words the next time WOTD opens.
 

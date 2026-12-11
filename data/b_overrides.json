@@ -1,0 +1,9 @@
+{
+ "note": "Hand-set difficulty b for senses the formula gets clearly wrong (prevalence and frequency describe the spelling, not the meaning). Each needs a reason. Values are on the level scale (B2 ~ 2.7, C1 ~ 4.1, C2 ~ 5.3).",
+ "b": {
+  "en:table:v:1": 3.5
+ },
+ "why": {
+  "en:table:v:1": "'Table' meaning to postpone a motion (US) is a C1-level meaning of an A1 spelling; prevalence of 'table' says nothing about it."
+ }
+}
