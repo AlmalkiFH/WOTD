@@ -130,13 +130,6 @@ mark { background: none; color: inherit; font-style: italic; font-weight: 600; }
 .today-box h2 { border: 0; padding: 0; color: var(--red); }
 .today-box p { margin: 0; }
 
-.mine textarea {
-  width: 100%; min-height: 84px; resize: vertical; border: 1px solid var(--rule); border-radius: 8px;
-  background: var(--card); color: var(--ink); font: 19px/1.45 var(--serif); padding: 10px 12px;
-}
-.mine textarea:focus { outline: 2px solid color-mix(in srgb, var(--red) 40%, transparent); outline-offset: 1px; }
-.mine .saved-at { font-size: 15px; color: var(--muted); font-style: italic; min-height: 1.4em; margin: 4px 0 0; }
-
 .rate { display: flex; gap: 0; border: 1px solid var(--rule); border-radius: 999px; overflow: hidden; }
 .rate button {
   flex: 1; border: 0; background: transparent; padding: 8px 4px; font-size: 16px; cursor: pointer; color: var(--ink-2);
