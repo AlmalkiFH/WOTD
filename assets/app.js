@@ -1,7 +1,7 @@
 /* Aptly: one word or phrase a day, chosen for active use in writing and speech.
    The day's word is chosen on this phone (assets/pick.js) from your level, your history and your variety of English
    (American or British), all kept in IndexedDB so the service worker can name the same word in the 12:30 alert.
-   Small things (favourites, your sentences, ratings, words you've used, alert state) are kept in localStorage under
+   Small things (favourites, ratings, words you've used, alert state) are kept in localStorage under
    "wotd:" keys, because ChE Mētis shares the same web address (almalkifh.github.io) and must never see or overwrite them. */
 (function () {
   'use strict';
@@ -170,7 +170,7 @@
         + '<p class="small muted">The examples and notes load when you’re back online.</p>';
     }
     var e = V(e0), favs = store.get('favs', []), fav = favs.indexOf(e.id) >= 0;
-    var rating = store.get('r:' + e.id, null), mine = store.get('s:' + e.id, ''), used = usedIt()[e.id];
+    var rating = store.get('r:' + e.id, null), used = usedIt()[e.id];
     var h = '';
     if (opts.back) h += '<a class="back" href="' + opts.back + '">&larr; Back</a>';
     h += '<p class="kicker"><span>' + (opts.label || (e.kind === 'phrase' ? 'Phrase of the day' : 'Word of the day')) + '</span>'
@@ -190,7 +190,6 @@
     h += '<section class="today-box"><h2 class="kicker"><span>' + ICON.target + 'Use it today</span></h2><p>' + esc(e.today) + '</p>'
       + '<button class="used-btn' + (used ? ' on' : '') + '" type="button" data-used="' + e.id + '" aria-pressed="' + !!used + '">' + ICON.check
       + '<span>' + (used ? 'Used it ' + esc(prettyDate(used)) : 'I used it') + '</span></button></section>';
-    h += '<section class="sec mine"><h2>Your sentence</h2><textarea data-mine="' + e.id + '" rows="3" placeholder="Write your own sentence with ' + esc(e.term) + '…">' + esc(mine) + '</textarea><p class="saved-at" data-saved-for="' + e.id + '">' + (mine ? 'Saved on this phone.' : '') + '</p></section>';
     h += '<section class="sec"><h2>This one was</h2><div class="rate" role="group" aria-label="Rate this entry">'
       + [['easy', 'Too easy'], ['right', 'Just right'], ['obscure', 'Too obscure']].map(function (r) {
         return '<button type="button" data-rate="' + r[0] + '" data-id="' + e.id + '" aria-pressed="' + (rating === r[0]) + '">' + r[1] + '</button>';
@@ -408,7 +407,7 @@
     h += '<section class="set"><h2>Sync</h2>';
     if (SYNC.id) {
       h += '<p class="small">Your sync code:</p><p class="sync-code" id="sync-code">' + esc(SYNC.id) + '</p>'
-        + '<p class="small">Enter this code on another device to keep them in sync. Level, history, favourites, ratings, sentences, and used-it marks are shared.</p>'
+        + '<p class="small">Enter this code on another device to keep them in sync. Level, history, favourites, ratings and used-it marks are shared.</p>'
         + '<button class="btn" type="button" id="sync-now">Sync now</button>';
     } else {
       h += '<p class="small">Sync your words, level and favourites across devices. Set up on one device, then enter the code on the other.</p>'
@@ -417,7 +416,7 @@
     h += '<div id="sync-join-wrap"><p class="small" style="margin-top:16px">Have a code from another device?</p>'
       + '<form id="sync-join" class="addw"><input type="text" id="sync-join-in" maxlength="6" placeholder="e.g. AB3XY7" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:2px;text-align:center" aria-label="Sync code from another device"><button class="btn primary" type="submit">Join</button></form></div>';
     h += '</section>';
-    h += '<p class="small muted">Your level, history, favourites and sentences are kept on this device' + (SYNC.id ? ' and synced across your linked devices' : '') + '. Your level, ratings and requested words are also sent to the alert service, with no name attached, so new words can be written for your level.</p>';
+    h += '<p class="small muted">Your level, history and favourites are kept on this device' + (SYNC.id ? ' and synced across your linked devices' : '') + '. Your level, ratings and requested words are also sent to the alert service, with no name attached, so new words can be written for your level.</p>';
     h += '<p class="small muted credits">Version ' + VERSION + '. Word data: Open English WordNet (CC BY 4.0), wordfreq (CC BY-SA 4.0), NAWL and BSL by Browne &amp; Culligan (CC BY-SA 4.0), Wiktionary (CC BY-SA 4.0), ipa-dict (MIT), VarCon. CEFR levels: CEFR-J Wordlist 1.5 (Tono Laboratory, TUFS) and Octanove Vocabulary Profile C1/C2 (CC BY-SA 4.0); native-speaker range from Brysbaert et al. (2016). Fonts: EB Garamond (OFL).</p>';
     view.innerHTML = h;
   }
@@ -540,20 +539,19 @@
   }
 
   // ---------- cloud sync ----------
-  // All devices sharing a syncId see the same profile, history, favourites, ratings, sentences and used-it marks.
+  // All devices sharing a syncId see the same profile, history, favourites, ratings and used-it marks.
   var SYNC = { id: store.get('syncId', null), timer: null, pulling: false };
 
   function syncUrl(path) { return PUSH && PUSH.worker_url ? PUSH.worker_url.replace(/\/$/, '') + path : null; }
 
   function gatherState() {
-    var favs = store.get('favs', []), ui = usedIt(), rats = {}, mine = {};
+    var favs = store.get('favs', []), ui = usedIt(), rats = {};
     for (var i = 0; i < localStorage.length; i++) {
       var k = localStorage.key(i);
       if (k && k.indexOf('wotd:r:') === 0) { var v; try { v = JSON.parse(localStorage.getItem(k)); } catch (_) {} if (v) rats[k.slice(7)] = v; }
-      if (k && k.indexOf('wotd:s:') === 0) { var s = ''; try { s = JSON.parse(localStorage.getItem(k)); } catch (_) {} if (s) mine[k.slice(7)] = s; }
     }
     return { profile: S.profile, history: S.history.map(function (h) { return { id: h.id, date: h.date }; }),
-      settings: S.settings, favs: favs, usedIt: ui, ratings: rats, sentences: mine,
+      settings: S.settings, favs: favs, usedIt: ui, ratings: rats,
       skipTest: store.get('skipTest', false), reviewed: store.get('reviewed', '') };
   }
 
@@ -592,10 +590,6 @@
     // Ratings: take remote if local is missing
     if (remote.ratings && typeof remote.ratings === 'object') {
       for (var rid in remote.ratings) { if (!store.get('r:' + rid, null)) { store.set('r:' + rid, remote.ratings[rid]); changed = true; } }
-    }
-    // Sentences: take remote if local is empty
-    if (remote.sentences && typeof remote.sentences === 'object') {
-      for (var sid in remote.sentences) { if (!store.get('s:' + sid, '')) { store.set('s:' + sid, remote.sentences[sid]); changed = true; } }
     }
     if (remote.skipTest && !store.get('skipTest', false)) store.set('skipTest', true);
     return Promise.all(promises).then(function () { return changed; });
@@ -684,7 +678,6 @@
   }
 
   // ---------- interactions (one delegated listener) ----------
-  var saveTimer = null;
   view.addEventListener('click', function (ev) {
     var t = ev.target.closest('button, a'); if (!t) return;
     var d = t.dataset;
@@ -900,16 +893,6 @@
                 : 'Rating removed. Level back to ' + (t || 'where it was') + '.');
     });
   }
-  view.addEventListener('input', function (ev) {
-    var ta = ev.target; if (!ta.dataset || !ta.dataset.mine) return;
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(function () {
-      var v = ta.value.trim(), note = view.querySelector('[data-saved-for="' + ta.dataset.mine + '"]');
-      if (v) store.set('s:' + ta.dataset.mine, ta.value); else store.del('s:' + ta.dataset.mine);
-      syncPushLater();
-      if (note) note.textContent = v ? 'Saved.' : '';
-    }, 400);
-  });
   document.addEventListener('keydown', function (e) {
     if (!T || !document.getElementById('card')) return;
     var a = { ArrowRight: 'use', ArrowLeft: 'unknown', ArrowUp: 'know' }[e.key];
@@ -948,7 +931,7 @@
   });
 
   // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '11 · 10 Dec 2026';
+  var VERSION = '12 · 11 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {

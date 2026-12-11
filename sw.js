@@ -5,7 +5,7 @@
 // (assets/pick.js), from your level and history in IndexedDB. Your level never has to leave the phone for this.
 importScripts('assets/pick.js?v=11');
 
-const CACHE = 'wotd-v11';
+const CACHE = 'wotd-v12';
 const CORE = ['./', './index.html', './assets/style.css?v=11', './assets/app.js?v=11', './assets/pick.js?v=11', './words.json',
   './calibration.json', './manifest.webmanifest',
   './assets/fonts/eb-garamond.woff2', './assets/fonts/eb-garamond-italic.woff2', './assets/fonts/eb-garamond-latin-ext.woff2'];
