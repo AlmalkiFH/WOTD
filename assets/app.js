@@ -403,6 +403,18 @@
     h += '<section class="set"><h2>So far</h2><p class="stats"><span><b>' + nSeen + '</b> ' + (nSeen === 1 ? 'word' : 'words') + '</span><span><b>' + nUsed + '</b> used in real life</span><span><b>' + nFav + '</b> saved</span></p></section>';
     h += '<section class="set"><h2>Daily alert</h2><p class="small">12:30 PM Riyadh time. Turn it on or off with the bell at the top.</p></section>';
     h += '<section class="set"><h2>On iPhone</h2><p class="small">Safari and the Home Screen app keep separate data, so use the one you take alerts in: the Home Screen app.</p></section>';
+    // Seed section
+    var seed = encodeSeed();
+    h += '<section class="set"><h2>Seed</h2>';
+    if (seed) {
+      h += '<p class="small">Your seed code:</p><p class="sync-code" id="seed-code">' + esc(seed) + '</p>'
+        + '<p class="small">Enter this on another device to jump-start it at your level and today\'s word.</p>';
+    } else {
+      h += '<p class="small">Complete the level test to get a seed code you can share with another device.</p>';
+    }
+    h += '<div id="seed-import-wrap"><p class="small" style="margin-top:16px">Have a seed from another device?</p>'
+      + '<form id="seed-import" class="addw"><input type="text" id="seed-import-in" maxlength="5" placeholder="e.g. 1H037" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:2px;text-align:center" aria-label="Seed code from another device"><button class="btn primary" type="submit">Apply</button></form></div>';
+    h += '</section>';
     // Sync section
     h += '<section class="set"><h2>Sync</h2>';
     if (SYNC.id) {
@@ -536,6 +548,59 @@
         requests: (p.requests || []).map(function (r) { return r.term; }), skipped: p.skipped || [], usedIt: Object.keys(usedIt()),
         seen: S.history.map(function (h) { return h.id; }) }) })
       .then(function (r) { if (r.ok) store.set('profileSent', stamp); }).catch(function () {});
+  }
+
+  // ---------- seed (portable jump-start) ----------
+  // 5-char code encoding theta + region + today's word index.
+  // Lets a new device start at the right level and skip today's word.
+  function encodeSeed() {
+    if (!S.profile || !DATA) return null;
+    var th = Math.round(S.profile.theta * 10);           // e.g. 4.32 → 43
+    if (th < 0) th = 0; if (th > 99) th = 99;
+    var rBit = R() === 'uk' ? 1 : 0;
+    var rec = histOn(today()), wIdx = 0;
+    if (rec) {
+      for (var i = 0; i < DATA.entries.length; i++) { if (DATA.entries[i].id === rec.id) { wIdx = i; break; } }
+    }
+    var t0 = th.toString(36).toUpperCase();              // 0-99 → 0..2R  (always 1-2 chars)
+    if (t0.length < 2) t0 = '0' + t0;
+    var w0 = wIdx.toString(36).toUpperCase();
+    if (w0.length < 2) w0 = '0' + w0;
+    return t0 + rBit + w0;                               // 5 chars: TT R WW
+  }
+
+  function decodeSeed(code) {
+    if (!code || !DATA) return null;
+    code = code.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    if (code.length !== 5) return null;
+    var th = parseInt(code.slice(0, 2), 36);
+    var rBit = code[2];
+    var wIdx = parseInt(code.slice(3, 5), 36);
+    if (isNaN(th) || isNaN(wIdx)) return null;
+    var theta = th / 10;
+    var region = rBit === '1' ? 'uk' : 'us';
+    var entry = DATA.entries[wIdx] || null;
+    return { theta: theta, region: region, wordId: entry ? entry.id : null, wordIdx: wIdx };
+  }
+
+  function applySeed(code) {
+    var d = decodeSeed(code);
+    if (!d) return Promise.resolve(false);
+    // Build a minimal profile at the decoded theta
+    var p = S.profile || P.testResult(P.testStart());    // base profile structure
+    p.theta = d.theta; p.sigma = 1; p.at = today();
+    S.settings.region = d.region;
+    S.profile = p;
+    // Record today's word as seen so the app shows it
+    var promises = [
+      P.kvSet('profile', p),
+      P.kvSet('settings', S.settings),
+    ];
+    if (d.wordId) {
+      var rec = { id: d.wordId, date: today() };
+      promises.push(P.historyAdd(rec));
+    }
+    return Promise.all(promises).then(reload).then(function () { sendProfile(); return true; });
   }
 
   // ---------- cloud sync ----------
@@ -706,6 +771,19 @@
     if (d.from) sessionStorage.setItem('wotd-back', d.from);
   });
   view.addEventListener('submit', function (ev) {
+    if (ev.target.id === 'seed-import') {
+      ev.preventDefault();
+      var inp = document.getElementById('seed-import-in'), code = inp.value.trim().toUpperCase();
+      if (!code || code.length !== 5) { toast('Enter the 5-character seed code.'); return; }
+      var d = decodeSeed(code);
+      if (!d) { toast('Invalid seed. Check the code and try again.'); return; }
+      var btn = ev.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Applying…';
+      applySeed(code).then(function (ok) {
+        if (ok) { route(); toast('Seed applied — level ' + P.cefr(d.theta) + (d.wordId ? ', starting from "' + d.wordId.replace(/-/g, ' ') + '"' : '') + '.'); }
+        else { btn.disabled = false; btn.textContent = 'Apply'; toast('Could not apply seed.'); }
+      });
+      return;
+    }
     if (ev.target.id === 'sync-join') {
       ev.preventDefault();
       var inp = document.getElementById('sync-join-in'), code = inp.value.trim().toUpperCase();
@@ -931,7 +1009,7 @@
   });
 
   // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '13 · 11 Dec 2026';
+  var VERSION = '14 · 11 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
