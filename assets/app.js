@@ -245,7 +245,7 @@
   }
   function vWord(id) {
     var e = byId(id); if (!e) return vToday();
-    var back = sessionStorage.getItem('wotd-back') || '#/archive';
+    var back = sessionStorage.getItem('wotd-back') || '#/library';
     return need([id]).then(function () {
       view.innerHTML = entryHTML(F(id), lastRec(id), { back: back, label: e.kind === 'phrase' ? 'Phrase' : 'Word' });
       cardImage(id);
@@ -330,38 +330,55 @@
         + '<span class="m">' + esc(e.meaning) + '</span></a></li>';
     }).join('') + '</ul>';
   }
-  function vSaved() {
+  // ---------- library (saved + archive in two sub-tabs) ----------
+  var libTab = 'saved';
+  function vLibrary(sub) {
+    if (sub === 'saved' || sub === 'archive') libTab = sub;
+    return ensureToday().then(function () {
+      var h = '<h1 class="page-title">Library</h1>'
+        + '<div class="sub-tabs" id="lib-tabs">'
+        + '<button type="button" class="sub-tab' + (libTab === 'saved' ? ' active' : '') + '" data-lib="saved">Saved</button>'
+        + '<button type="button" class="sub-tab' + (libTab === 'archive' ? ' active' : '') + '" data-lib="archive">Archive</button></div>'
+        + '<div id="lib-body">' + libBody() + '</div>';
+      view.innerHTML = h;
+      if (libTab === 'archive') bindArchiveSearch();
+    });
+  }
+  function libBody() {
+    if (libTab === 'saved') return libSavedHTML();
+    return libArchiveHTML();
+  }
+  function libSavedHTML() {
     var favs = store.get('favs', []).map(byId).filter(Boolean);
     favs.sort(function (a, b) { var ra = lastRec(a.id), rb = lastRec(b.id); return (rb ? rb.date : '') < (ra ? ra.date : '') ? -1 : 1; });
-    var h = '<h1 class="page-title">Saved</h1>';
-    if (!favs.length) h += '<p class="empty">Tap the star on any word to keep it here. Saved words also come back in Review on quiet days.</p>';
-    else h += '<p class="lede">' + favs.length + (favs.length === 1 ? ' word' : ' words') + ' saved on this phone.</p>' + listHTML(favs.map(function (e) {
-      var r = lastRec(e.id); return { e: e, d: r ? prettyDate(r.date) : '', from: '#/saved' };
+    if (!favs.length) return '<p class="empty">Tap the star on any word to keep it here. Saved words also come back in Review on quiet days.</p>';
+    return '<p class="lede">' + favs.length + (favs.length === 1 ? ' word' : ' words') + ' saved.</p>' + listHTML(favs.map(function (e) {
+      var r = lastRec(e.id); return { e: e, d: r ? prettyDate(r.date) : '', from: '#/library' };
     }));
-    view.innerHTML = h;
   }
-  function vArchive() {
-    return ensureToday().then(function () {
-      var rows = [], seen = {};
-      S.history.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).forEach(function (h) {
-        var e = byId(h.id); if (!e || seen[h.id]) return; seen[h.id] = 1;
-        rows.push({ e: e, d: prettyDate(h.date), from: '#/archive' });
+  function libArchiveHTML() {
+    var rows = [], seen = {};
+    S.history.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).forEach(function (h) {
+      var e = byId(h.id); if (!e || seen[h.id]) return; seen[h.id] = 1;
+      rows.push({ e: e, d: prettyDate(h.date), from: '#/library' });
+    });
+    archiveRows = rows;
+    var nUsed = rows.filter(function (r) { return usedIt()[r.e.id]; }).length;
+    return '<p class="lede">' + rows.length + (rows.length === 1 ? ' entry' : ' entries') + ' so far'
+      + (nUsed ? ', ' + nUsed + ' put to use' : '') + '.</p>'
+      + '<input class="search" type="search" id="q" placeholder="Search words and meanings" autocomplete="off" aria-label="Search the archive">'
+      + '<div id="arch">' + listHTML(rows) + '</div><p class="empty" id="none" hidden>No match.</p>';
+  }
+  var archiveRows = [];
+  function bindArchiveSearch() {
+    var q = document.getElementById('q'); if (!q) return;
+    q.addEventListener('input', function () {
+      var s = q.value.trim().toLowerCase(), shown = 0;
+      [].forEach.call(document.querySelectorAll('#arch li'), function (li, i) {
+        var e = V(F(archiveRows[i].e.id)), ok = !s || (e.term + ' ' + e.meaning + ' ' + (e.pairs || []).join(' ')).toLowerCase().indexOf(s) >= 0;
+        li.hidden = !ok; if (ok) shown++;
       });
-      var nUsed = rows.filter(function (r) { return usedIt()[r.e.id]; }).length;
-      var h = '<h1 class="page-title">Archive</h1><p class="lede">' + rows.length + (rows.length === 1 ? ' entry' : ' entries') + ' so far'
-        + (nUsed ? ', ' + nUsed + ' put to use' : '') + '. Newest first.</p>'
-        + '<input class="search" type="search" id="q" placeholder="Search words and meanings" autocomplete="off" aria-label="Search the archive">'
-        + '<div id="arch">' + listHTML(rows) + '</div><p class="empty" id="none" hidden>No match.</p>';
-      view.innerHTML = h;
-      var q = document.getElementById('q');
-      q.addEventListener('input', function () {
-        var s = q.value.trim().toLowerCase(), shown = 0;
-        [].forEach.call(document.querySelectorAll('#arch li'), function (li, i) {
-          var e = V(F(rows[i].e.id)), ok = !s || (e.term + ' ' + e.meaning + ' ' + (e.pairs || []).join(' ')).toLowerCase().indexOf(s) >= 0;
-          li.hidden = !ok; if (ok) shown++;
-        });
-        document.getElementById('none').hidden = shown > 0;
-      });
+      document.getElementById('none').hidden = shown > 0;
     });
   }
   function wordList(label, ws) {
@@ -377,8 +394,8 @@
       return '<li><span class="t">' + esc(r.term) + '</span><span class="st">' + st + '</span><button class="link" type="button" data-unreq="' + i + '" aria-label="Remove ' + esc(r.term) + '">Remove</button></li>';
     }).join('') + '</ul>';
   }
-  function vSettings() {
-    var p = S.profile, h = '<h1 class="page-title">Settings</h1>';
+  function vProfile() {
+    var p = S.profile, h = '<h1 class="page-title">Profile</h1>';
     h += '<section class="set"><h2>Your English</h2>' + regionSwitch()
       + '<p class="small">Sets spelling, pronunciation, voice and example sentences, and leaves out phrases only used in the other variety.</p></section>';
     h += '<section class="set"><h2>Your level</h2>';
@@ -448,12 +465,12 @@
       + '<li><span class="k k-unk">&larr;</span><span><b>Swipe left</b> if you don’t know it.</span></li></ul>'
       + '<p class="small">Two of the 20 are made-up words, as in real vocabulary tests. Claiming to know one lowers your level a little, to allow for guessing.</p>'
       + '<p class="acts"><button class="btn primary" type="button" data-test="start">Start</button>'
-      + (redo ? '<a class="btn" href="#/settings">Cancel</a>' : '<button class="btn" type="button" data-test="skip">Not now</button>') + '</p></div>';
+      + (redo ? '<a class="btn" href="#/profile">Cancel</a>' : '<button class="btn" type="button" data-test="skip">Not now</button>') + '</p></div>';
   }
   function vLevelDeck() {
     document.body.classList.add('deck-open');
     view.innerHTML = '<div class="deck">'
-      + '<div class="deck-top"><a class="link" href="' + (S.profile ? '#/settings' : '#/level') + '" data-test="quit">Quit</a><span id="deck-count"></span><button class="link" type="button" data-test="undo" id="undo">Undo</button></div>'
+      + '<div class="deck-top"><a class="link" href="' + (S.profile ? '#/profile' : '#/level') + '" data-test="quit">Quit</a><span id="deck-count"></span><button class="link" type="button" data-test="undo" id="undo">Undo</button></div>'
       + '<div class="progress"><span id="deck-bar"></span></div>'
       + '<div class="stage" id="stage"></div>'
       + '<div class="deck-btns">'
@@ -530,7 +547,7 @@
       h += '<p class="small">Made-up words: <i>' + fk.map(function (f) { return esc(f.w); }).join('</i> and <i>') + '</i>. '
         + (claimed ? 'You marked ' + (claimed === 1 ? 'one' : 'both') + ' as known, so your level was lowered ' + (claimed === 1 ? 'a little' : 'a bit more') + ' to allow for guessing.' : 'You spotted both.') + '</p>';
       h += wordList('Know it, don’t use it (these come first):', prof.targetWords) + wordList('Don’t know:', prof.unknownWords) + wordList('Use it already (skipped):', prof.usedWords);
-      h += '<p class="acts"><a class="btn primary" href="#/today">See today’s word</a><a class="btn" href="#/settings">Settings</a></p>';
+      h += '<p class="acts"><a class="btn primary" href="#/today">See today’s word</a><a class="btn" href="#/profile">Profile</a></p>';
       view.innerHTML = h; window.scrollTo(0, 0);
     });
   }
@@ -721,16 +738,17 @@
     var p;
     if (tab === 'w') p = vWord(decodeURIComponent(h.split('/')[1] || ''));
     else if (tab === 'review') p = vReview();
-    else if (tab === 'saved') p = vSaved();
-    else if (tab === 'archive') p = vArchive();
-    else if (tab === 'settings') p = vSettings();
+    else if (tab === 'library') p = vLibrary(h.split('/')[1]);
+    else if (tab === 'saved') { location.replace('#/library/saved'); return; }
+    else if (tab === 'archive') { location.replace('#/library/archive'); return; }
+    else if (tab === 'profile') p = vProfile();
+    else if (tab === 'settings') { location.replace('#/profile'); return; }
     else if (tab === 'level') p = vLevel();
     else { tab = 'today'; p = vToday(); }
-    var cur = tab === 'w' ? (sessionStorage.getItem('wotd-back') || '#/archive').replace('#/', '') : tab === 'level' ? 'settings' : tab;
+    var cur = tab === 'w' ? (sessionStorage.getItem('wotd-back') || '#/library').replace('#/', '') : tab === 'level' ? 'profile' : tab;
     [].forEach.call(document.querySelectorAll('.tabs a'), function (a) {
       if (a.dataset.tab === cur) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
-    var gear = document.getElementById('gear'); if (gear) gear.classList.toggle('on', cur === 'settings');
     window.scrollTo(0, 0);
     Promise.resolve(p).then(function () { if (my === routeSeq) paintDot(); }).catch(function (err) {
       if (my === routeSeq) view.innerHTML = '<p class="empty">Something went wrong loading this page. Close Aptly and open it again.</p>';
@@ -750,9 +768,15 @@
     if (d.ans) { answer(d.ans); return; }
     if (d.test === 'start') { T = { st: P.testStart(), card: null, busy: false }; vLevelDeck(); return; }
     if (d.test === 'skip') { store.set('skipTest', true); syncPushLater(); location.hash = '#/today'; return; }
-    if (d.test === 'quit') { ev.preventDefault(); T = null; document.body.classList.remove('deck-open'); if (S.profile) location.hash = '#/settings'; else route(); return; }
+    if (d.test === 'quit') { ev.preventDefault(); T = null; document.body.classList.remove('deck-open'); if (S.profile) location.hash = '#/profile'; else route(); return; }
     if (d.test === 'undo') { if (T && !T.busy && T.st.trials.length) { P.testUndo(T.st); nextCard(); } return; }
     if (d.region) { setRegion(d.region, t); return; }
+    if (d.lib) {
+      libTab = d.lib;
+      [].forEach.call(document.querySelectorAll('.sub-tab'), function (b) { b.classList.toggle('active', b.dataset.lib === libTab); });
+      var body = document.getElementById('lib-body'); if (body) { body.innerHTML = libBody(); if (libTab === 'archive') bindArchiveSearch(); }
+      return;
+    }
     if (d.fav) {
       var favs = store.get('favs', []), i = favs.indexOf(d.fav);
       if (i >= 0) favs.splice(i, 1); else favs.push(d.fav);
@@ -764,7 +788,7 @@
     if (d.skipwhy) { skip(d.skipid, d.skipwhy, !!d.skiptoday); return; }
     if (d.rate) { rate(t); return; }
     if (d.unreq != null) { removeRequest(+d.unreq); return; }
-    if (t.id === 'sync-setup') { t.disabled = true; t.textContent = 'Setting up…'; syncLink().then(function (code) { if (code) { vSettings(); toast('Sync is on. Your code: ' + code); } else { t.disabled = false; t.textContent = 'Set up sync'; toast('Could not set up sync. Check your connection.'); } }); return; }
+    if (t.id === 'sync-setup') { t.disabled = true; t.textContent = 'Setting up…'; syncLink().then(function (code) { if (code) { vProfile(); toast('Sync is on. Your code: ' + code); } else { t.disabled = false; t.textContent = 'Set up sync'; toast('Could not set up sync. Check your connection.'); } }); return; }
     if (t.id === 'sync-now') { t.disabled = true; t.textContent = 'Syncing…'; syncPush(); syncPull().then(function () { t.disabled = false; t.textContent = 'Sync now'; toast('Synced.'); }).catch(function () { t.disabled = false; t.textContent = 'Sync now'; }); return; }
     if (d.qa != null) { quizAnswer(t); return; }
     if (d.reveal != null) { var card = t.closest('.card'); card.querySelector('.back-side').hidden = false; card.querySelector('.prompt').hidden = true; t.remove(); return; }
@@ -790,7 +814,7 @@
       if (!code || code.length !== 6) { toast('Enter the 6-character code from your other device.'); return; }
       var btn = ev.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Joining…';
       syncJoin(code).then(function (ok) {
-        if (ok) { vSettings(); toast('Joined. Your devices are now in sync.'); }
+        if (ok) { vProfile(); toast('Joined. Your devices are now in sync.'); }
         else { btn.disabled = false; btn.textContent = 'Join'; toast('Code not found. Check the code and try again.'); }
       }).catch(function (e) { btn.disabled = false; btn.textContent = 'Join'; toast(e && e.error ? e.error : 'Could not join. Check the code.'); });
       return;
@@ -809,7 +833,7 @@
       [].forEach.call(btn.parentNode.children, function (b) { b.setAttribute('aria-pressed', String(b.dataset.region === r)); });
       sendProfile(); syncPushLater();
       var tab = (location.hash.replace(/^#\/?/, '').split('/')[0] || 'today');
-      if (tab === 'settings') vSettings();
+      if (tab === 'profile') vProfile();
       toast(r === 'uk' ? 'British English: spellings, pronunciation and phrases now follow British usage.' : 'American English: spellings, pronunciation and phrases now follow American usage.');
     });
   }
@@ -934,15 +958,15 @@
     save.then(reload).then(function () {
       sendProfile();
       var seen = e && S.history.some(function (h) { return h.id === e.id; });
-      toast(!e ? 'Added. It will be written up in the next daily top-up, then come as a daily word.' : seen ? 'You’ve had that one already; it’s in your Archive.' : 'It’s in Aptly: it will be your next daily word.');
-      vSettings();
+      toast(!e ? 'Added. It will be written up in the next daily top-up, then come as a daily word.' : seen ? 'You’ve had that one already; it’s in your Library.' : 'It’s in Aptly: it will be your next daily word.');
+      vProfile();
     });
   }
   function removeRequest(i) {
     var p = S.profile, list = (p ? p.requests : store.get('requests', [])) || [];
     list.splice(i, 1);
     var save = p ? (p.requests = list, P.kvSet('profile', p)) : (store.set('requests', list), Promise.resolve());
-    save.then(reload).then(function () { sendProfile(); vSettings(); });
+    save.then(reload).then(function () { sendProfile(); vProfile(); });
   }
   function quizAnswer(btn) {
     var card = btn.closest('.quiz'); if (card.classList.contains('done')) return;
