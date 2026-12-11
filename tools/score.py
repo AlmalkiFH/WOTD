@@ -156,9 +156,9 @@ def score_all():
                                 "sensitive": sum(1 for _, rec in pool if rec.get("sens")),
                                 "years_until_repeat_at_pool": round(len(pool) / 365, 1),
                                 "approved_days": approved}
-    with gzip.open(ROOT / "data/scores.jsonl.gz", "wt", encoding="utf-8") as f:
-        for rec in out.values():
-            f.write(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
+    body = "".join(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n" for rec in out.values())
+    with open(ROOT / "data/scores.jsonl.gz", "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as f:
+        f.write(body.encode("utf-8"))                 # mtime=0: same content, same bytes (no empty nightly commits)
     summary["blocked_lemmas"] = len({r["lemma"] for r in rows if r.get("safe_tags") or r["lemma"] in block})
     json.dump(summary, open(ROOT / "data/scores_summary.json", "w"), indent=1)
     return out, summary
