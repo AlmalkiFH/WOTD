@@ -1,6 +1,6 @@
 {
- "senses_in": 73338,
- "scored": 55058,
+ "senses_in": 73360,
+ "scored": 55080,
  "difficulty": {
   "lemmas": 42807,
   "with_prevalence": 36546,
@@ -26,25 +26,25 @@
    "25": 2.0,
    "50": 3.55,
    "75": 5.65,
-   "95": 7.76
+   "95": 7.75
   }
  },
  "tracks": {
   "everyday": {
    "name": "Everyday",
-   "pool": 21956,
-   "approved": 110,
-   "sensitive": 2833,
-   "years_until_repeat_at_pool": 60.2,
-   "approved_days": 110
+   "pool": 22004,
+   "approved": 198,
+   "sensitive": 2834,
+   "years_until_repeat_at_pool": 60.3,
+   "approved_days": 198
   },
   "rare": {
    "name": "Rare and lovely",
    "pool": 2292,
-   "approved": 4,
+   "approved": 8,
    "sensitive": 434,
    "years_until_repeat_at_pool": 6.3,
-   "approved_days": 4
+   "approved_days": 8
   }
  },
  "blocked_lemmas": 1274
