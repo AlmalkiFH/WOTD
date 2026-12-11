@@ -70,7 +70,7 @@
     return P.kvSet('profile', p);
   }
   function ensureToday() { return P.todayPick(DATA).then(function (rec) { return reload().then(function () { return rec; }); }); }
-  function saveProfile() { return P.kvSet('profile', S.profile).then(reload).then(function () { sendProfile(); syncPushLater(); }); }
+  function saveProfile() { return P.kvSet('profile', S.profile).then(reload).then(function () { sendProfile(); }); }
   function loadCal() {
     if (CAL) return Promise.resolve(CAL);
     return fetch('calibration.json', { cache: 'no-cache' }).then(function (r) { return r.json(); }).then(function (c) { CAL = c; return c; });
@@ -470,20 +470,7 @@
     h += '<div id="seed-import-wrap"><p class="small" style="margin-top:16px">Have a seed from another device?</p>'
       + '<form id="seed-import" class="addw"><input type="text" id="seed-import-in" maxlength="5" placeholder="e.g. 1H037" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:2px;text-align:center" aria-label="Seed code from another device"><button class="btn primary" type="submit">Apply</button></form></div>';
     h += '</section>';
-    // Sync section
-    h += '<section class="set"><h2>Sync</h2>';
-    if (SYNC.id) {
-      h += '<p class="small">Your sync code:</p><p class="sync-code" id="sync-code">' + esc(SYNC.id) + '</p>'
-        + '<p class="small">Enter this code on another device to keep them in sync. Level, history, favourites, ratings and used-it marks are shared.</p>'
-        + '<button class="btn" type="button" id="sync-now">Sync now</button>';
-    } else {
-      h += '<p class="small">Sync your words, level and favourites across devices. Set up on one device, then enter the code on the other.</p>'
-        + '<button class="btn primary" type="button" id="sync-setup">Set up sync</button>';
-    }
-    h += '<div id="sync-join-wrap"><p class="small" style="margin-top:16px">Have a code from another device?</p>'
-      + '<form id="sync-join" class="addw"><input type="text" id="sync-join-in" maxlength="6" placeholder="e.g. AB3XY7" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:2px;text-align:center" aria-label="Sync code from another device"><button class="btn primary" type="submit">Join</button></form></div>';
-    h += '</section>';
-    h += '<p class="small muted">Your level, history and favourites are kept on this device' + (SYNC.id ? ' and synced across your linked devices' : '') + '. Your level, ratings and requested words are also sent to the alert service, with no name attached, so new words can be written for your level.</p>';
+    h += '<p class="small muted">Your level, history and favourites are kept on this device; use the seed code above to start another device at the same place. Your level, ratings and requested words are also sent to the alert service, with no name attached, so new words can be written for your level.</p>';
     h += '<details class="credits small muted"><summary>Version ' + VERSION + ' &middot; Sources and licences</summary>'
       + '<p>Aptly is free. Its words are written in-house; facts and scores come from these open sources:</p><ul>' + CREDITS.map(function (c) { return '<li>' + c + '</li>'; }).join('') + '</ul></details>';
     view.innerHTML = h;
@@ -578,7 +565,7 @@
     else prof.requests = store.get('requests', []);
     T = null; document.body.classList.remove('deck-open');
     P.kvSet('profile', prof).then(reload).then(function () {
-      sendProfile(); syncPushLater();
+      sendProfile();
       var fk = prof.fakes, claimed = prof.fakesClaimed;
       var h = '<p class="kicker"><span>Your level</span></p><h1 class="page-title">Done</h1>' + scaleHTML(prof);
       h += '<p class="small">' + (hadToday ? 'Today’s word stays as it is; your new level starts tomorrow.' : 'Your first word at this level is ready now.')
@@ -659,111 +646,8 @@
     return Promise.all(promises).then(reload).then(function () { sendProfile(); return true; });
   }
 
-  // ---------- cloud sync ----------
-  // All devices sharing a syncId see the same profile, history, favourites, ratings and used-it marks.
-  var SYNC = { id: store.get('syncId', null), timer: null, pulling: false };
-
-  function syncUrl(path) { return PUSH && PUSH.worker_url ? PUSH.worker_url.replace(/\/$/, '') + path : null; }
-
-  function gatherState() {
-    var favs = store.get('favs', []), ui = usedIt(), rats = {};
-    for (var i = 0; i < localStorage.length; i++) {
-      var k = localStorage.key(i);
-      if (k && k.indexOf('wotd:r:') === 0) { var v; try { v = JSON.parse(localStorage.getItem(k)); } catch (_) {} if (v) rats[k.slice(7)] = v; }
-    }
-    return { profile: S.profile, history: S.history.map(function (h) { return { id: h.id, date: h.date }; }),
-      settings: S.settings, favs: favs, usedIt: ui, ratings: rats,
-      skipTest: store.get('skipTest', false), reviewed: store.get('reviewed', '') };
-  }
-
-  function applyState(remote) {
-    if (!remote) return Promise.resolve(false);
-    var changed = false, promises = [];
-    // Profile: take remote if it has one and local doesn't, or remote is newer
-    if (remote.profile && (!S.profile || (remote.profile.at && S.profile.at && remote.profile.at > S.profile.at))) {
-      S.profile = remote.profile; promises.push(P.kvSet('profile', S.profile)); changed = true;
-    }
-    // History: merge by date, keep unique
-    if (remote.history && remote.history.length) {
-      var seen = {}; S.history.forEach(function (h) { seen[h.date] = true; });
-      var added = remote.history.filter(function (h) { return h.date && !seen[h.date]; });
-      if (added.length) {
-        added.forEach(function (h) { promises.push(P.historyAdd(h.id, h.date)); });
-        changed = true;
-      }
-    }
-    // Settings: take remote region if set
-    if (remote.settings && remote.settings.region && (!S.settings || S.settings.region !== remote.settings.region)) {
-      S.settings = remote.settings; promises.push(P.kvSet('settings', S.settings)); changed = true;
-    }
-    // Favourites: union
-    if (remote.favs && remote.favs.length) {
-      var favs = store.get('favs', []), set = {}; favs.forEach(function (f) { set[f] = true; });
-      remote.favs.forEach(function (f) { if (!set[f]) { favs.push(f); changed = true; } });
-      if (changed) store.set('favs', favs);
-    }
-    // Used-it: merge, keep earliest date
-    if (remote.usedIt && typeof remote.usedIt === 'object') {
-      var local = usedIt(), merged = false;
-      for (var uid in remote.usedIt) { if (!local[uid]) { local[uid] = remote.usedIt[uid]; merged = true; } }
-      if (merged) { store.set('usedIt', local); changed = true; }
-    }
-    // Ratings: take remote if local is missing
-    if (remote.ratings && typeof remote.ratings === 'object') {
-      for (var rid in remote.ratings) { if (!store.get('r:' + rid, null)) { store.set('r:' + rid, remote.ratings[rid]); changed = true; } }
-    }
-    if (remote.skipTest && !store.get('skipTest', false)) store.set('skipTest', true);
-    return Promise.all(promises).then(function () { return changed; });
-  }
-
-  function syncPull() {
-    if (!SYNC.id || SYNC.pulling) return Promise.resolve();
-    var url = syncUrl('/sync/pull?id=' + SYNC.id);
-    if (!url) return Promise.resolve();
-    SYNC.pulling = true;
-    return fetch(url).then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) { SYNC.pulling = false; return d && d.state ? applyState(d.state) : false; })
-      .then(function (changed) { if (changed) reload().then(route); })
-      .catch(function () { SYNC.pulling = false; });
-  }
-
-  function syncPush() {
-    if (!SYNC.id) return;
-    var url = syncUrl('/sync/push');
-    if (!url) return;
-    var state = gatherState();
-    fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ syncId: SYNC.id, state: state }) }).catch(function () {});
-  }
-
-  function syncPushLater() {
-    if (SYNC.timer) clearTimeout(SYNC.timer);
-    SYNC.timer = setTimeout(syncPush, 2000);
-  }
-
-  function syncLink() {
-    var url = syncUrl('/sync/link');
-    if (!url) return Promise.resolve(null);
-    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ client: clientId() }) })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) {
-        if (d && d.syncId) { SYNC.id = d.syncId; store.set('syncId', d.syncId); return d.syncId; }
-        return null;
-      }).catch(function () { return null; });
-  }
-
-  function syncJoin(code) {
-    var url = syncUrl('/sync/join');
-    if (!url) return Promise.resolve(false);
-    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ syncId: code.toUpperCase(), client: clientId() }) })
-      .then(function (r) { return r.ok ? r.json() : r.json().then(function (e) { throw e; }); })
-      .then(function (d) {
-        if (d && d.syncId) { SYNC.id = d.syncId; store.set('syncId', d.syncId); return syncPull().then(function () { syncPush(); return true; }); }
-        return false;
-      });
-  }
+  // Cloud sync (history, favourites and ratings across devices) is parked: the seed code covers moving to a new
+  // device. The full version is in git history (added in 4aa493f) if it comes back; the alert worker still has its /sync routes.
 
   // ---------- router ----------
   var routeSeq = 0;
@@ -806,7 +690,7 @@
     if (d.say) { speak(d.say, t); return; }
     if (d.ans) { answer(d.ans); return; }
     if (d.test === 'start') { T = { st: P.testStart(), card: null, busy: false }; vLevelDeck(); return; }
-    if (d.test === 'skip') { store.set('skipTest', true); syncPushLater(); location.hash = '#/today'; return; }
+    if (d.test === 'skip') { store.set('skipTest', true); location.hash = '#/today'; return; }
     if (d.test === 'quit') { ev.preventDefault(); T = null; document.body.classList.remove('deck-open'); if (S.profile) location.hash = '#/profile'; else route(); return; }
     if (d.test === 'undo') { if (T && !T.busy && T.st.trials.length) { P.testUndo(T.st); nextCard(); } return; }
     if (d.region) { setRegion(d.region, t); return; }
@@ -819,7 +703,7 @@
     if (d.fav) {
       var favs = store.get('favs', []), i = favs.indexOf(d.fav);
       if (i >= 0) favs.splice(i, 1); else favs.push(d.fav);
-      store.set('favs', favs); syncPushLater(); t.setAttribute('aria-pressed', String(i < 0)); return;
+      store.set('favs', favs); t.setAttribute('aria-pressed', String(i < 0)); return;
     }
     if (d.used) { toggleUsed(d.used, t); return; }
     if (d.share) { share(d.share); return; }
@@ -827,8 +711,6 @@
     if (d.skipwhy) { skip(d.skipid, d.skipwhy, !!d.skiptoday); return; }
     if (d.rate) { rate(t); return; }
     if (d.unreq != null) { removeRequest(+d.unreq); return; }
-    if (t.id === 'sync-setup') { t.disabled = true; t.textContent = 'Setting up…'; syncLink().then(function (code) { if (code) { vProfile(); toast('Sync is on. Your code: ' + code); } else { t.disabled = false; t.textContent = 'Set up sync'; toast('Could not set up sync. Check your connection.'); } }); return; }
-    if (t.id === 'sync-now') { t.disabled = true; t.textContent = 'Syncing…'; syncPush(); syncPull().then(function () { t.disabled = false; t.textContent = 'Sync now'; toast('Synced.'); }).catch(function () { t.disabled = false; t.textContent = 'Sync now'; }); return; }
     if (d.qa != null) { quizAnswer(t); return; }
     if (d.reveal != null) { var card = t.closest('.card'); card.querySelector('.back-side').hidden = false; card.querySelector('.prompt').hidden = true; t.remove(); return; }
     if (d.from) sessionStorage.setItem('wotd-back', d.from);
@@ -847,17 +729,6 @@
       });
       return;
     }
-    if (ev.target.id === 'sync-join') {
-      ev.preventDefault();
-      var inp = document.getElementById('sync-join-in'), code = inp.value.trim().toUpperCase();
-      if (!code || code.length !== 6) { toast('Enter the 6-character code from your other device.'); return; }
-      var btn = ev.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Joining…';
-      syncJoin(code).then(function (ok) {
-        if (ok) { vProfile(); toast('Joined. Your devices are now in sync.'); }
-        else { btn.disabled = false; btn.textContent = 'Join'; toast('Code not found. Check the code and try again.'); }
-      }).catch(function (e) { btn.disabled = false; btn.textContent = 'Join'; toast(e && e.error ? e.error : 'Could not join. Check the code.'); });
-      return;
-    }
     if (ev.target.id !== 'addw') return;
     ev.preventDefault();
     var inp = document.getElementById('addw-in'), term = inp.value.trim().replace(/\s+/g, ' ');
@@ -870,7 +741,7 @@
     S.settings.region = r;
     P.kvSet('settings', S.settings).then(function () {
       [].forEach.call(btn.parentNode.children, function (b) { b.setAttribute('aria-pressed', String(b.dataset.region === r)); });
-      sendProfile(); syncPushLater();
+      sendProfile();
       var tab = (location.hash.replace(/^#\/?/, '').split('/')[0] || 'today');
       if (tab === 'profile') vProfile();
       toast(r === 'uk' ? 'British English: spellings, pronunciation and phrases now follow British usage.' : 'American English: spellings, pronunciation and phrases now follow American usage.');
@@ -879,7 +750,7 @@
   function toggleUsed(id, btn) {
     var u = usedIt();
     if (u[id]) delete u[id]; else u[id] = today();
-    store.set('usedIt', u); sendProfile(); syncPushLater();
+    store.set('usedIt', u); sendProfile();
     btn.classList.toggle('on', !!u[id]); btn.setAttribute('aria-pressed', String(!!u[id]));
     btn.querySelector('span').textContent = u[id] ? 'Used it ' + prettyDate(u[id]) : 'I used it';
     if (u[id]) toast('Nice. That’s ' + Object.keys(u).length + (Object.keys(u).length === 1 ? ' word' : ' words') + ' you’ve put to use. It leaves the review list.');
@@ -983,7 +854,7 @@
     p.skipped = (p.skipped || []).filter(function (x) { return x !== id; }).concat([id]);
     if (why === 'know') P.setRating(p, DATA, id, 'easy');            // "I already use it" counts as "too easy"
     P.kvSet('profile', p).then(function () { return isToday ? P.historyDelete(today()) : null; }).then(reload).then(function () {
-      sendProfile(); syncPushLater();
+      sendProfile();
       if (isToday) { toast('Skipped. Here’s another word for today.'); route(); }
       else toast('Skipped. It won’t come as a daily word.');
     });
@@ -1018,7 +889,7 @@
   function rate(t) {
     var r = t.dataset.rate, eid = t.dataset.id, was = store.get('r:' + eid, null), now = was === r ? null : r;
     if (now) store.set('r:' + eid, now); else store.del('r:' + eid);
-    syncPushLater();
+   
     [].forEach.call(t.parentNode.children, function (b) { b.setAttribute('aria-pressed', String(b.dataset.rate === now)); });
     if (PUSH && PUSH.worker_url) fetch(PUSH.worker_url.replace(/\/$/, '') + '/rate', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ client: clientId(), id: eid, rating: now || 'none' }) }).catch(function () {});
@@ -1060,7 +931,7 @@
     });
   }
   window.addEventListener('hashchange', route);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden && DATA) { refresh(); syncPull(); } });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && DATA) { refresh(); } });
 
   Promise.all([loadIndex(), reload()]).then(function () {
     return (S.profile && S.profile.theta0 == null) ? upgradeProfile() : null;
@@ -1072,7 +943,7 @@
   });
 
   // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '17 · 11 Dec 2026';
+  var VERSION = '18 · 11 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
@@ -1085,7 +956,7 @@
 
   // ---------- daily alert (Web Push; on iPhone it works from the Home Screen app) ----------
   fetch('push/deployed.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (p) {
-    if (p && p.worker_url && p.vapid_public) { PUSH = p; bellSetup(); setTimeout(sendProfile, 1500); setTimeout(syncPull, 2000); }
+    if (p && p.worker_url && p.vapid_public) { PUSH = p; bellSetup(); setTimeout(sendProfile, 1500); }
     else bellPending();
   }).catch(bellPending);
 

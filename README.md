@@ -52,3 +52,7 @@ A scheduled task runs every evening (Riyadh) and follows [`docs/REFILL.md`](docs
 Word choice: follow [`docs/WRITER.md`](docs/WRITER.md); `python3 tools/refill.py plan` says which bands need words most. The build prints how many words each band holds.
 
 Fonts: EB Garamond (SIL Open Font License, `assets/fonts/OFL-EB-Garamond.txt`).
+
+## Parked
+
+- **Cloud sync** (history, favourites, ratings and level kept in step across devices). Removed from Profile on 11 Dec 2026: the 5-character seed code covers starting a new device at the same level and place. The app code is in git history (commit 4aa493f); the `/sync/*` routes remain in `push/worker.js`, unused.
