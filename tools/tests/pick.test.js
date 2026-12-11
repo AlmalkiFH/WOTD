@@ -170,3 +170,14 @@ console.log('list order before the test, old-profile migration, Riyadh dates: OK
   assert.strictEqual(old.theta0, 4.6); assert.deepStrictEqual(old.rated, []);
   console.log(`ratings toggled on/off 10 times: level unchanged (4.0); on once: ${once}; changed and back: same; old profiles keep their level: OK`);
 }
+
+// a level set directly (a seed code) is the new starting point: the next rating must not fall back to the old test
+// result. Bug seen 11 Dec 2026: seed 0Y006 (level 3.4) then one rating dropped the reader to their old A-level test.
+{
+  const p = W.testResult(W.testStart(() => 0.5));
+  p.theta0 = p.theta = p.edge = 0.5; p.rated = [{ id: words.entries[0].id, r: 'obscure' }];   // an old A2 test + a rating
+  p.theta = p.edge = 3.4; p.sigma = 1;                     // the seed as the old code applied it (theta only)
+  W.setRating(p, words, words.entries[5].id, 'easy');
+  assert.ok(p.theta >= 3.4, 'a rating after a seed fell back to the old level: ' + p.theta);
+  console.log(`seed then rating: level stays from the seed (3.4 -> ${p.theta}): OK`);
+}

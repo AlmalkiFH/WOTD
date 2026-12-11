@@ -125,7 +125,12 @@
   }
   // set (or, with r = null, remove) your rating of one word, then recompute the level
   function setRating(profile, words, id, r) {
-    var p = migrate(profile), list = (p.rated || []).slice(), i = -1;
+    var p = migrate(profile);
+    // if the level was set directly (a seed code, a hand change) since the ratings were counted, start the count
+    // again from the level as it stands, so a rating can never undo that change
+    var check = relevel(JSON.parse(JSON.stringify(p)), words);
+    if (Math.abs(check.theta - p.theta) > 0.01) { p.theta0 = p.theta; p.sigma0 = p.sigma || 0.6; p.rated = []; }
+    var list = (p.rated || []).slice(), i = -1;
     for (var k = 0; k < list.length; k++) if (list[k].id === id) i = k;
     if (!r) { if (i >= 0) list.splice(i, 1); }
     else if (i >= 0) list[i] = { id: id, r: r };       // a changed rating keeps its place in the order

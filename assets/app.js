@@ -631,7 +631,8 @@
     if (!d) return Promise.resolve(false);
     // Build a minimal profile at the decoded theta
     var p = S.profile || P.testResult(P.testStart());    // base profile structure
-    p.theta = d.theta; p.sigma = 1; p.at = today();
+    // the seed is the new starting point: ratings are counted from here (see P.setRating)
+    p.theta = p.theta0 = p.edge = d.theta; p.sigma = p.sigma0 = 1; p.rated = []; p.seeded = today(); p.at = today();
     S.settings.region = d.region;
     S.profile = p;
     // Record today's word as seen so the app shows it
@@ -724,7 +725,7 @@
       if (!d) { toast('Invalid seed. Check the code and try again.'); return; }
       var btn = ev.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Applying…';
       applySeed(code).then(function (ok) {
-        if (ok) { route(); toast('Seed applied — level ' + P.cefr(d.theta) + (d.wordId ? ', starting from "' + d.wordId.replace(/-/g, ' ') + '"' : '') + '.'); }
+        if (ok) { route(); toast('Seed applied: level ' + levelText(P.cefr(d.theta, DATA.scale)) + (d.wordId ? ', starting from "' + d.wordId.replace(/-/g, ' ') + '"' : '') + '.'); }
         else { btn.disabled = false; btn.textContent = 'Apply'; toast('Could not apply seed.'); }
       });
       return;
@@ -943,7 +944,7 @@
   });
 
   // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '18 · 11 Dec 2026';
+  var VERSION = '19 · 11 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
