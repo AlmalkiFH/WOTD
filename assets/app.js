@@ -178,15 +178,20 @@
     h += '<div class="headword"><h1' + (e.term.length > 16 ? ' class="long"' : '') + '>' + esc(e.term) + '</h1>'
       + '<button class="star" type="button" data-fav="' + e.id + '" aria-pressed="' + fav + '" aria-label="Save to favourites">' + ICON.star + '</button></div>';
     h += '<div class="sound">' + playBtn(e.term, 'Hear ' + e.term) + '<span class="ipa">' + esc(e.ipa) + '</span>'
+      + (e.respell ? '<span class="respell" title="Say it like this; the capitals are stressed">' + esc(e.respell) + '</span>' : '')
       + '<span class="pos">' + esc(e.pos) + '</span><span class="reg">' + esc(e.register) + '</span>'
       + (e.region && e.region !== 'both' ? '<span class="reg region">' + (e.region === 'uk' ? FLAG.uk + ' British' : FLAG.us + ' American') + '</span>' : '') + '</div>';
     if (e.say_note) h += '<p class="say-note">' + esc(e.say_note) + '</p>';
     h += '<p class="meaning">' + esc(e.meaning) + '</p>';
+    if (e.hook) h += '<p class="hook">' + esc(e.hook) + '</p>';
     h += '<section class="sec"><h2>' + ICON.pen + 'In writing</h2><p class="ex"><q>' + markTerm(e.write, e.term) + '</q></p></section>';
     h += '<section class="sec"><h2>' + ICON.talk + 'In speech</h2><p class="ex"><q>' + markTerm(e.speak, e.term) + '</q>' + playBtn(e.speak, 'Hear the sentence') + '</p>'
       + '<p class="wild"><a href="' + youglish(e.term) + '" target="_blank" rel="noopener">' + ICON.video + 'Hear it in real videos (' + (R() === 'uk' ? 'British' : 'American') + ' speakers)</a></p></section>';
     h += '<section class="sec"><h2>Goes with</h2><ul class="pairs">' + e.pairs.map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ul></section>';
     h += '<section class="sec confuse"><h2>Not to be confused with <span class="vs">' + esc(e.confuse.with) + '</span></h2><p>' + esc(e.confuse.note) + '</p></section>';
+    h += relatedHTML(e);
+    if (e.etymology) h += '<section class="sec origin"><h2>Where it comes from</h2><p>' + esc(e.etymology) + '</p>'
+      + (e.mnemonic ? '<p class="mnemonic"><span>Remember it</span>' + esc(e.mnemonic) + '</p>' : '') + '</section>';
     h += '<section class="today-box"><h2 class="kicker"><span>' + ICON.target + 'Use it today</span></h2><p>' + esc(e.today) + '</p>'
       + '<button class="used-btn' + (used ? ' on' : '') + '" type="button" data-used="' + e.id + '" aria-pressed="' + !!used + '">' + ICON.check
       + '<span>' + (used ? 'Used it ' + esc(prettyDate(used)) : 'I used it') + '</span></button></section>';
@@ -200,6 +205,39 @@
     if (!S.profile) h += '<p class="small muted nudge-test">Words are in default order. <a href="#/level">Take the 20-swipe test</a> to match them to your level.</p>';
     return h;
   }
+
+  // related words, grouped by kind; a word that is also in Aptly links to its entry
+  function relatedHTML(e) {
+    var rel = e.related || [];
+    if (!rel.length) return '';
+    var byTerm = {};
+    (DATA ? DATA.entries : []).forEach(function (x) { byTerm[x.term.toLowerCase()] = x.id; });
+    var groups = [['synonym', 'Similar'], ['antonym', 'Opposite'], ['same root', 'Same root']], h = '';
+    groups.forEach(function (g) {
+      var ws = rel.filter(function (r) { return r.rel === g[0]; });
+      if (!ws.length) return;
+      h += '<li><span class="rel-kind">' + g[1] + '</span>' + ws.map(function (r) {
+        var id = byTerm[String(r.w).toLowerCase()];
+        return id && id !== e.id ? '<a href="#/w/' + encodeURIComponent(id) + '">' + esc(r.w) + '</a>' : '<span>' + esc(r.w) + '</span>';
+      }).join(', ') + '</li>';
+    });
+    return '<section class="sec related"><h2>Related</h2><ul>' + h + '</ul></section>';
+  }
+
+  var CREDITS = [
+    'Open English WordNet 2024 (McCrae et al.), CC BY 4.0: meanings and senses.',
+    'Wiktionary, via kaikki.org (Ylonen 2022), CC BY-SA 4.0: usage labels and word origins; no text is copied.',
+    'wordfreq 3 (Speer 2022), CC BY-SA 4.0: word frequency.',
+    'Word prevalence norms for 62,000 English lemmas (Brysbaert, Mandera, McCormick &amp; Keuleers 2019, <i>Behavior Research Methods</i> 51): how widely words are known.',
+    'Age-of-acquisition ratings for 30,000 English words (Kuperman, Stadthagen-Gonzalez &amp; Brysbaert 2012, <i>Behavior Research Methods</i> 44).',
+    'Concreteness ratings for 40 thousand English lemmas (Brysbaert, Warriner &amp; Kuperman 2014, <i>Behavior Research Methods</i> 46).',
+    'How many words do we know? (Brysbaert, Stevens, Mandera &amp; Keuleers 2016, <i>Frontiers in Psychology</i> 7): the native-speaker range.',
+    'CEFR-J Wordlist 1.5 (Tono Laboratory, TUFS) and Octanove Vocabulary Profile C1/C2 (CC BY-SA 4.0): CEFR levels.',
+    'NAWL 1.2 and BSL 1.2 (Browne &amp; Culligan), CC BY-SA 4.0: academic and business words.',
+    'CMU Pronouncing Dictionary (BSD); ipa-dict (MIT); VarCon (SCOWL): syllables, pronunciation checks, British spellings.',
+    'List of Dirty, Naughty, Obscene and Otherwise Bad Words (LDNOOBW), CC BY 4.0: safety screening.',
+    'EB Garamond font, SIL Open Font License.'
+  ];
 
   // ---------- the level scale ----------
   // Your level on the CEFR scale (A1 to C2, then the native-speaker range), the scale TOEFL and IELTS map to. Levels
@@ -446,7 +484,8 @@
       + '<form id="sync-join" class="addw"><input type="text" id="sync-join-in" maxlength="6" placeholder="e.g. AB3XY7" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:2px;text-align:center" aria-label="Sync code from another device"><button class="btn primary" type="submit">Join</button></form></div>';
     h += '</section>';
     h += '<p class="small muted">Your level, history and favourites are kept on this device' + (SYNC.id ? ' and synced across your linked devices' : '') + '. Your level, ratings and requested words are also sent to the alert service, with no name attached, so new words can be written for your level.</p>';
-    h += '<p class="small muted credits">Version ' + VERSION + '. Word data: Open English WordNet (CC BY 4.0), wordfreq (CC BY-SA 4.0), NAWL and BSL by Browne &amp; Culligan (CC BY-SA 4.0), Wiktionary (CC BY-SA 4.0), ipa-dict (MIT), VarCon. CEFR levels: CEFR-J Wordlist 1.5 (Tono Laboratory, TUFS) and Octanove Vocabulary Profile C1/C2 (CC BY-SA 4.0); native-speaker range from Brysbaert et al. (2016). Fonts: EB Garamond (OFL).</p>';
+    h += '<details class="credits small muted"><summary>Version ' + VERSION + ' &middot; Sources and licences</summary>'
+      + '<p>Aptly is free. Its words are written in-house; facts and scores come from these open sources:</p><ul>' + CREDITS.map(function (c) { return '<li>' + c + '</li>'; }).join('') + '</ul></details>';
     view.innerHTML = h;
   }
 
@@ -1033,7 +1072,7 @@
   });
 
   // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '16 · 11 Dec 2026';
+  var VERSION = '17 · 11 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
