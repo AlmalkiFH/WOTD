@@ -369,12 +369,14 @@ body.deck-open main { padding-bottom: 0; }
   /* Review: the arrows turn once round */
   @keyframes spinOnce { from { transform: rotate(-180deg); } to { transform: rotate(0); } }
   .tabs a[data-tab="review"][aria-current="page"] svg { animation: spinOnce .5s cubic-bezier(.34, 1.3, .64, 1); }
-  /* Library: the book opens and settles */
-  @keyframes bookOpen { 0% { transform: scaleX(.85); } 45% { transform: scaleX(1.08); } 100% { transform: scaleX(1); } }
-  .tabs a[data-tab="library"][aria-current="page"] svg { animation: bookOpen .4s ease-out; }
-  /* Profile: the head nods in */
-  @keyframes headNod { 0% { transform: translateY(-3px); opacity: .5; } 50% { transform: translateY(1px); } 100% { transform: none; opacity: 1; } }
-  .tabs a[data-tab="profile"][aria-current="page"] svg { animation: headNod .4s ease-out; }
+  /* Library: the book cover flips open and springs shut */
+  @keyframes bookFlip { 0% { transform: rotate(0); } 35% { transform: rotate(-12deg) scaleX(1.08); } 70% { transform: rotate(3deg) scaleX(.97); } 100% { transform: none; } }
+  .tabs a[data-tab="library"][aria-current="page"] svg { animation: bookFlip .45s cubic-bezier(.34, 1.4, .64, 1); }
+  /* Profile: the head pops, then the body rises in */
+  @keyframes headPop { 0% { transform: scale(.8) translateY(2px); } 45% { transform: scale(1.15) translateY(-1px); } 100% { transform: none; } }
+  @keyframes bodyRise { 0% { transform: translateY(3px); opacity: .4; } 100% { transform: none; opacity: 1; } }
+  .tabs a[data-tab="profile"][aria-current="page"] svg circle { animation: headPop .4s cubic-bezier(.34, 1.56, .64, 1); }
+  .tabs a[data-tab="profile"][aria-current="page"] svg path { animation: bodyRise .35s ease-out; }
 
   /* review card enter */
   .card { animation: fadeUp .24s ease-out both; }
