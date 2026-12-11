@@ -108,6 +108,21 @@
     if (pm >= 1) { var r = pm >= 10 ? Math.round(pm) : Math.round(pm * 10) / 10; return 'about ' + r + (r === 1 ? ' use' : ' uses') + ' per million words'; }
     return 'about 1 use in every ' + Math.round(1 / pm) + ' million words';
   }
+  // how common a word is, as a chip beside the part of speech: four bars, filled by commonness; tap for the number
+  function freqFlair(e) {
+    var lv, tip;
+    if (e.fz != null) {
+      lv = e.fz >= 4 ? 4 : e.fz >= 3 ? 3 : e.fz >= 2 ? 2 : 1;           // Zipf 4 = 10 per million, 2 = 0.1
+      tip = perMillionText(e.fz).replace(/^a/, 'A') + ' of English, counting all its forms.';
+    } else if (e.level != null) {
+      lv = e.level <= 2 ? 4 : e.level <= 4 ? 3 : e.level <= 6 ? 2 : 1;
+      tip = ['', 'A very common', 'A very common', 'A common', 'A common', 'An uncommon', 'An uncommon', 'A rare'][e.level] + ' phrase in English.';
+    } else return '';
+    var name = ['', 'Rare', 'Uncommon', 'Common', 'Everyday'][lv], bars = '';
+    for (var i = 1; i <= 4; i++) bars += '<rect x="' + (i * 4.5 - 4.5) + '" y="' + (13 - i * 3) + '" width="3" height="' + (i * 3) + '" rx="1"' + (i <= lv ? '' : ' class="off"') + '/>';
+    return '<button type="button" class="reg freq-chip" data-freq="' + esc(tip) + '" title="' + esc(tip) + '" aria-label="' + esc(name + '. ' + tip) + '">'
+      + '<svg viewBox="0 0 17 13" aria-hidden="true">' + bars + '</svg>' + name + '</button>';
+  }
   // YouGlish finds the word in real YouTube clips, filtered to American or British speakers
   function youglish(term) {
     var t = term.replace('...', '').trim();
@@ -179,7 +194,7 @@
       + '<button class="star" type="button" data-fav="' + e.id + '" aria-pressed="' + fav + '" aria-label="Save to favourites">' + ICON.star + '</button></div>';
     h += '<div class="sound">' + playBtn(e.term, 'Hear ' + e.term) + '<span class="ipa">' + esc(e.ipa) + '</span>'
       + (e.respell ? '<span class="respell" title="Say it like this; the capitals are stressed">' + esc(e.respell) + '</span>' : '')
-      + '<span class="pos">' + esc(e.pos) + '</span><span class="reg">' + esc(e.register) + '</span>'
+      + '<span class="pos">' + esc(e.pos) + '</span><span class="reg">' + esc(e.register) + '</span>' + freqFlair(e)
       + (e.region && e.region !== 'both' ? '<span class="reg region">' + (e.region === 'uk' ? FLAG.uk + ' British' : FLAG.us + ' American') + '</span>' : '') + '</div>';
     if (e.say_note) h += '<p class="say-note">' + esc(e.say_note) + '</p>';
     h += '<p class="meaning">' + esc(e.meaning) + '</p>';
@@ -201,7 +216,6 @@
       }).join('') + '</div><p class="small muted rate-note">Each rating fine-tunes the level your words are chosen from.</p></section>';
     h += '<div class="entry-acts"><button class="btn" type="button" data-share="' + e.id + '">' + ICON.share + 'Share</button>'
       + (S.profile ? '<button class="btn" type="button" data-skip="' + e.id + '"' + (opts.isToday ? ' data-today="1"' : '') + '>' + ICON.skip + 'Skip this word</button>' : '') + '</div>';
-    if (e.fz != null) h += '<p class="freq">' + perMillionText(e.fz).replace(/^a/, 'A') + ' of English, counting all its forms.</p>';
     if (!S.profile) h += '<p class="small muted nudge-test">Words are in default order. <a href="#/level">Take the 20-swipe test</a> to match them to your level.</p>';
     return h;
   }
@@ -711,6 +725,7 @@
     if (d.skip) { skipMenu(d.skip, !!d.today, t); return; }
     if (d.skipwhy) { skip(d.skipid, d.skipwhy, !!d.skiptoday); return; }
     if (d.rate) { rate(t); return; }
+    if (d.freq) { toast(d.freq); return; }
     if (d.unreq != null) { removeRequest(+d.unreq); return; }
     if (d.qa != null) { quizAnswer(t); return; }
     if (d.reveal != null) { var card = t.closest('.card'); card.querySelector('.back-side').hidden = false; card.querySelector('.prompt').hidden = true; t.remove(); return; }
@@ -944,7 +959,7 @@
   });
 
   // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '19 · 11 Dec 2026';
+  var VERSION = '20 · 11 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
