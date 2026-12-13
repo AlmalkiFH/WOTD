@@ -29,8 +29,12 @@ jobs:
         with:
           node-version: "20"
       - name: Install
-        run: pip install -q wordfreq wn numpy pandas openpyxl
+        run: |
+          pip install -q wordfreq wn numpy pandas openpyxl
+          python3 -c "import wn; wn.download('oewn:2024', progress_handler=None)"
       - name: Rebuild the sense bank (Sundays UTC, or by hand)
+        id: bank
+        continue-on-error: true          # a failed rebuild keeps last week's bank; the nightly build still runs
         run: |
           if [ "$(date -u +%u)" = 7 ] || [ "${{ inputs.rebuild_bank }}" = "true" ]; then
             python3 tools/cefr.py
@@ -56,3 +60,8 @@ jobs:
           if git diff --cached --quiet; then echo "nothing changed"; exit 0; fi
           git commit -m "Nightly build: scores and index"
           git push
+      - name: Report a failed bank rebuild
+        if: steps.bank.outcome == 'failure'
+        run: |
+          echo "::error::The weekly sense-bank rebuild failed (see its step); the nightly build ran on last week's bank."
+          exit 1
