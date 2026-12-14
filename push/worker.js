@@ -11,6 +11,8 @@
 //   POST /rate         body = { client, id, rating }         -> too easy / just right / too obscure, per entry
 //   POST /profile      body = { client, theta, region, ... } -> your level, variety of English, requests and history,
 //                                                              so the daily top-up writes new words for you
+//   POST /pickstate    body = { client, region, history, profile } -> what this phone's daily pick is made from
+//   GET  /pickstate?c= -> that, for the Aptly Home Screen widget, which runs the same pickFor and shows the same word
 //   GET  /reader       -> the most recent profile only, compact (read by the daily top-up)
 //   GET  /levels       -> readers per level band, last 30 days, counts only (the daily top-up writes where readers are)
 //   GET  /status       -> subscribers, last day sent, delivery receipts, ratings
@@ -188,6 +190,13 @@ export default {
       const { answers, unknownWords, usedWords, ...compact } = best;
       return json(env, { reader: compact });
     }
+    if (req.method === 'GET' && pathname === '/pickstate') {
+      // the inputs of one phone's daily pick (pick.js pickFor), read by the Aptly Home Screen widget, which runs the
+      // same pickFor on them and so shows the same word. Found only by the phone's random client code.
+      const c = new URL(req.url).searchParams.get('c') || '';
+      if (!/^[a-z0-9]{8,40}$/.test(c)) return json(env, { error: 'bad request' }, 400);
+      return json(env, { state: await env.SUBS.get(`pickstate:${c}`, 'json') });
+    }
     if (req.method !== 'POST') return json(env, { error: 'not found' }, 404);
     let body; try { body = await req.json(); } catch { return json(env, { error: 'bad json' }, 400); }
     if (pathname === '/profile') {
@@ -205,6 +214,23 @@ export default {
         answers: (Array.isArray(b.answers) ? b.answers : []).slice(0, 20).map(x => ({ w: String(x.w).slice(0, 40), band: Number.isFinite(Number(x.band)) && x.band !== null ? Number(x.band) : null, a: String(x.a).slice(0, 10), fake: !!x.fake })),
       };
       await env.SUBS.put(`profile:${b.client}`, JSON.stringify(p));
+      return json(env, { ok: true });
+    }
+    if (pathname === '/pickstate') {
+      // kept exactly as pickFor reads it: `at` seeds the draw, so it is stored as sent
+      const b = body || {}, p = b.profile, slug = x => /^[a-z0-9-]{1,60}$/.test(String(x));
+      if (!/^[a-z0-9]{8,40}$/.test(String(b.client))) return json(env, { error: 'bad request' }, 400);
+      const ids = (a, n) => (Array.isArray(a) ? a : []).map(String).filter(slug).slice(-n);
+      const num = x => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+      const history = (Array.isArray(b.history) ? b.history : [])
+        .filter(h => h && /^\d{4}-\d{2}-\d{2}$/.test(String(h.date)) && slug(h.id)).map(h => ({ date: String(h.date), id: String(h.id) })).slice(-3000);
+      const profile = p && typeof p === 'object' ? {
+        at: p.at == null ? null : String(p.at).slice(0, 40), theta: num(p.theta), edge: num(p.edge), shift: num(p.shift),
+        used: ids(p.used, 1000), skipped: ids(p.skipped, 3000), targets: ids(p.targets, 1000),
+        requests: (Array.isArray(p.requests) ? p.requests : []).slice(0, 50)
+          .map(r => ({ term: String(r && typeof r === 'object' ? r.term : r).slice(0, 60) })).filter(r => /^[a-z' -]{1,60}$/i.test(r.term)),
+      } : null;
+      await env.SUBS.put(`pickstate:${b.client}`, JSON.stringify({ received: new Date().toISOString(), region: b.region === 'uk' ? 'uk' : 'us', history, profile }));
       return json(env, { ok: true });
     }
     // ---- Sync: lightweight cloud state so multiple devices share one experience ----

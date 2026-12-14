@@ -69,7 +69,7 @@
     P.relevel(p, DATA);
     return P.kvSet('profile', p);
   }
-  function ensureToday() { return P.todayPick(DATA).then(function (rec) { return reload().then(function () { return rec; }); }); }
+  function ensureToday() { return P.todayPick(DATA).then(function (rec) { return reload().then(function () { sendPickState(); return rec; }); }); }
   function saveProfile() { return P.kvSet('profile', S.profile).then(reload).then(function () { sendProfile(); }); }
   function loadCal() {
     if (CAL) return Promise.resolve(CAL);
@@ -484,7 +484,10 @@
     h += '<div id="seed-import-wrap"><p class="small" style="margin-top:16px">Have a seed from another device?</p>'
       + '<form id="seed-import" class="addw"><input type="text" id="seed-import-in" maxlength="5" placeholder="e.g. 1H037" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:2px;text-align:center" aria-label="Seed code from another device"><button class="btn primary" type="submit">Apply</button></form></div>';
     h += '</section>';
-    h += '<p class="small muted">Your level, history and favourites are kept on this device; use the seed code above to start another device at the same place. Your level, ratings and requested words are also sent to the alert service, with no name attached, so new words can be written for your level.</p>';
+    // the code the Home Screen widget uses to find this phone's pick inputs at the alert service
+    if (PUSH && PUSH.worker_url) h += '<section class="set"><h2>Home Screen widget</h2><p class="small">Widget code:</p><p class="sync-code" style="font-size:18px;letter-spacing:1px">' + esc(clientId()) + '</p>'
+      + '<p class="small muted">The widget uses this code to show the same word as this phone.</p></section>';
+    h += '<p class="small muted">Your level, history and favourites are kept on this device; use the seed code above to start another device at the same place. Your level, ratings and requested words are also sent to the alert service, with no name attached, so new words can be written for your level. So are your word history and the inputs of the daily pick, so the Home Screen widget can show the same word.</p>';
     h += '<details class="credits small muted"><summary>Version ' + VERSION + ' &middot; Sources and licences</summary>'
       + '<p>Aptly is free. Its words are written in-house; facts and scores come from these open sources:</p><ul>' + CREDITS.map(function (c) { return '<li>' + c + '</li>'; }).join('') + '</ul></details>';
     view.innerHTML = h;
@@ -595,6 +598,7 @@
 
   // ---------- level sync (so the next batch of words can be written for your level) ----------
   function sendProfile() {
+    sendPickState();
     var p = S.profile; if (!p || !PUSH || !PUSH.worker_url) return;
     var stamp = [p.at, p.theta, p.ratings || 0, (p.requests || []).length, (p.skipped || []).length, S.history.length, R(), Object.keys(usedIt()).length].join('|');
     if (store.get('profileSent', '') === stamp) return;
@@ -605,6 +609,18 @@
         requests: (p.requests || []).map(function (r) { return r.term; }), skipped: p.skipped || [], usedIt: Object.keys(usedIt()),
         seen: S.history.map(function (h) { return h.id; }) }) })
       .then(function (r) { if (r.ok) store.set('profileSent', stamp); }).catch(function () {});
+  }
+
+  // ---------- the pick's inputs, for the Home Screen widget ----------
+  // The widget runs the same pickFor (assets/pick.js) on these, so it shows the word this phone shows. Sent only when
+  // something in them changed: a new day's word, a rating that moved the level, a skip, a request, the variety.
+  function fnv(s) { var h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
+  function sendPickState() {
+    if (!PUSH || !PUSH.worker_url) return;
+    var body = JSON.stringify(P.pickState(clientId(), S.profile, S.history, S.settings)), stamp = fnv(body);
+    if (store.get('pickSent', '') === stamp) return;
+    fetch(PUSH.worker_url.replace(/\/$/, '') + '/pickstate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body })
+      .then(function (r) { if (r.ok) store.set('pickSent', stamp); }).catch(function () {});
   }
 
   // ---------- seed (portable jump-start) ----------
@@ -959,7 +975,7 @@
   });
 
   // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '20 · 11 Dec 2026';
+  var VERSION = '21 · 14 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
@@ -972,7 +988,11 @@
 
   // ---------- daily alert (Web Push; on iPhone it works from the Home Screen app) ----------
   fetch('push/deployed.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (p) {
-    if (p && p.worker_url && p.vapid_public) { PUSH = p; bellSetup(); setTimeout(sendProfile, 1500); }
+    if (p && p.worker_url && p.vapid_public) {
+      PUSH = p; bellSetup(); setTimeout(sendProfile, 1500);
+      // the service worker has no localStorage: it reads these to send the pick's inputs after the 12:30 alert
+      P.kvSet('client', clientId()).catch(function () {}); P.kvSet('workerUrl', p.worker_url).catch(function () {});
+    }
     else bellPending();
   }).catch(bellPending);
 
