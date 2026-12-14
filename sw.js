@@ -3,10 +3,10 @@
 // never change under the same hash, so they are cache-first; other assets are cache-first, refreshed in the background.
 // The alert names YOUR word: the push only wakes the phone, and the word is chosen here with the same code the page uses
 // (assets/pick.js), from your level and history in IndexedDB. Your level never has to leave the phone for this.
-importScripts('assets/pick.js?v=21');
+importScripts('assets/pick.js?v=22');
 
-const CACHE = 'wotd-v21';
-const CORE = ['./', './index.html', './assets/style.css?v=21', './assets/app.js?v=21', './assets/pick.js?v=21', './words.json',
+const CACHE = 'wotd-v22';
+const CORE = ['./', './index.html', './assets/style.css?v=22', './assets/app.js?v=22', './assets/pick.js?v=22', './words.json',
   './calibration.json', './manifest.webmanifest',
   './assets/fonts/eb-garamond.woff2', './assets/fonts/eb-garamond-italic.woff2', './assets/fonts/eb-garamond-latin-ext.woff2'];
 
@@ -76,9 +76,9 @@ self.addEventListener('push', e => {
       body: JSON.stringify({ endpoint: s.endpoint, day: d.day }) }))
     .catch(() => {});
   // today's word is now in the history: send the pick's inputs, so the Home Screen widget shows the same word
-  const state = daily ? shown.then(() => Promise.all([WOTD.kvGet('client'), WOTD.kvGet('workerUrl'), WOTD.kvGet('profile'), WOTD.historyAll(), WOTD.kvGet('settings')]))
-    .then(([client, url, profile, history, settings]) => client && url && fetch(url.replace(/\/$/, '') + '/pickstate', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(WOTD.pickState(client, profile, history, settings || {})) }))
+  const state = daily ? shown.then(() => Promise.all([WOTD.kvGet('workerUrl'), WOTD.kvGet('profile'), WOTD.historyAll(), WOTD.kvGet('settings')]))
+    .then(([url, profile, history, settings]) => url && profile && profile.code && fetch(url.replace(/\/$/, '') + '/pickstate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(WOTD.pickState(profile.code, profile, history, settings || {})) }))
     .catch(() => {}) : null;
   e.waitUntil(Promise.all([shown, receipt, state]));
 });

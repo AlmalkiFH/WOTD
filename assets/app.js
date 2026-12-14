@@ -16,6 +16,7 @@
     set: function (k, v) { try { localStorage.setItem('wotd:' + k, JSON.stringify(v)); } catch (_) {} },
     del: function (k) { try { localStorage.removeItem('wotd:' + k); } catch (_) {} },
   };
+  function profileCode() { var s = ''; while (s.length < 10) s += Math.random().toString(36).slice(2); return 'p' + s.slice(0, 9); }
   function clientId() {
     var id = store.get('client', null);
     if (!id) { id = 'c' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36); store.set('client', id); }
@@ -51,6 +52,8 @@
   function reload() {
     return Promise.all([P.kvGet('profile'), P.historyAll(), P.kvGet('settings')]).then(function (r) {
       S.profile = r[0] || null; S.history = r[1]; S.settings = r[2] || { region: 'us' };
+      // the profile's own code (not the device's): the Home Screen widget finds this profile's pick inputs by it
+      if (S.profile && !S.profile.code) { S.profile.code = profileCode(); return P.kvSet('profile', S.profile).then(reload); }
       if (S.profile && S.profile.theta0 == null) { if (DATA) return upgradeProfile(); }
       else if (S.profile) P.migrate(S.profile);
     });
@@ -484,9 +487,11 @@
     h += '<div id="seed-import-wrap"><p class="small" style="margin-top:16px">Have a seed from another device?</p>'
       + '<form id="seed-import" class="addw"><input type="text" id="seed-import-in" maxlength="5" placeholder="e.g. 1H037" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:2px;text-align:center" aria-label="Seed code from another device"><button class="btn primary" type="submit">Apply</button></form></div>';
     h += '</section>';
-    // the code the Home Screen widget uses to find this phone's pick inputs at the alert service
-    if (PUSH && PUSH.worker_url) h += '<section class="set"><h2>Home Screen widget</h2><p class="small">Widget code:</p><p class="sync-code" style="font-size:18px;letter-spacing:1px">' + esc(clientId()) + '</p>'
-      + '<p class="small muted">The widget uses this code to show the same word as this phone.</p></section>';
+    // the profile's code, which the Home Screen widget uses to find this profile's pick inputs at the alert service.
+    // It belongs to the profile, so a new device (or this one after a reinstall) can take it over and the widget follows.
+    if (PUSH && PUSH.worker_url && S.profile && S.profile.code) h += '<section class="set"><h2>Home Screen widget</h2><p class="small">Profile code:</p><p class="sync-code" style="font-size:18px;letter-spacing:1px">' + esc(S.profile.code) + '</p>'
+      + '<p class="small muted">The widget uses this code to show your profile’s word. On a new device, enter it here so the widget follows that device.</p>'
+      + '<form id="code-import" class="addw"><input type="text" id="code-import-in" maxlength="40" placeholder="Profile code from another device" autocomplete="off" autocapitalize="none" spellcheck="false" style="text-align:center" aria-label="Profile code from another device"><button class="btn primary" type="submit">Use</button></form></section>';
     h += '<p class="small muted">Your level, history and favourites are kept on this device; use the seed code above to start another device at the same place. Your level, ratings and requested words are also sent to the alert service, with no name attached, so new words can be written for your level. So are your word history and the inputs of the daily pick, so the Home Screen widget can show the same word.</p>';
     h += '<details class="credits small muted"><summary>Version ' + VERSION + ' &middot; Sources and licences</summary>'
       + '<p>Aptly is free. Its words are written in-house; facts and scores come from these open sources:</p><ul>' + CREDITS.map(function (c) { return '<li>' + c + '</li>'; }).join('') + '</ul></details>';
@@ -578,7 +583,7 @@
   }
   function finishTest() {
     var prof = P.testResult(T.st), hadToday = !!histOn(today()), old = S.profile;
-    if (old) { prof.skipped = old.skipped || []; prof.requests = old.requests || []; }   // keep your skips and requests
+    if (old) { prof.skipped = old.skipped || []; prof.requests = old.requests || []; prof.code = old.code; }   // keep your skips, requests and profile code
     else prof.requests = store.get('requests', []);
     T = null; document.body.classList.remove('deck-open');
     P.kvSet('profile', prof).then(reload).then(function () {
@@ -616,8 +621,8 @@
   // something in them changed: a new day's word, a rating that moved the level, a skip, a request, the variety.
   function fnv(s) { var h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
   function sendPickState() {
-    if (!PUSH || !PUSH.worker_url) return;
-    var body = JSON.stringify(P.pickState(clientId(), S.profile, S.history, S.settings)), stamp = fnv(body);
+    if (!PUSH || !PUSH.worker_url || !S.profile || !S.profile.code) return;
+    var body = JSON.stringify(P.pickState(S.profile.code, S.profile, S.history, S.settings)), stamp = fnv(body);
     if (store.get('pickSent', '') === stamp) return;
     fetch(PUSH.worker_url.replace(/\/$/, '') + '/pickstate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body })
       .then(function (r) { if (r.ok) store.set('pickSent', stamp); }).catch(function () {});
@@ -748,6 +753,15 @@
     if (d.from) sessionStorage.setItem('wotd-back', d.from);
   });
   view.addEventListener('submit', function (ev) {
+    if (ev.target.id === 'code-import') {
+      ev.preventDefault();
+      var code = document.getElementById('code-import-in').value.trim().toLowerCase();
+      if (!/^[a-z0-9]{8,40}$/.test(code)) { toast('Enter the profile code: letters and digits, as shown on your other device.'); return; }
+      if (!S.profile) { toast('Take the level test or apply a seed first.'); return; }
+      S.profile.code = code; store.del('pickSent');
+      P.kvSet('profile', S.profile).then(reload).then(function () { sendPickState(); vProfile(); toast('Profile code set. The widget now follows this device.'); });
+      return;
+    }
     if (ev.target.id === 'seed-import') {
       ev.preventDefault();
       var inp = document.getElementById('seed-import-in'), code = inp.value.trim().toUpperCase();
@@ -975,7 +989,7 @@
   });
 
   // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '21 · 14 Dec 2026';
+  var VERSION = '22 · 14 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
@@ -990,8 +1004,8 @@
   fetch('push/deployed.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (p) {
     if (p && p.worker_url && p.vapid_public) {
       PUSH = p; bellSetup(); setTimeout(sendProfile, 1500);
-      // the service worker has no localStorage: it reads these to send the pick's inputs after the 12:30 alert
-      P.kvSet('client', clientId()).catch(function () {}); P.kvSet('workerUrl', p.worker_url).catch(function () {});
+      // the service worker has no localStorage: it reads this to send the pick's inputs after the 12:30 alert
+      P.kvSet('workerUrl', p.worker_url).catch(function () {});
     }
     else bellPending();
   }).catch(bellPending);
