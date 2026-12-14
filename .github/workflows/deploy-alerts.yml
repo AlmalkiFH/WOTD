@@ -37,11 +37,16 @@ jobs:
         run: |
           API=https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces
           AUTH="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
-          ID=$(curl -s -H "$AUTH" "$API?per_page=100" | jq -r '.result[] | select(.title=="wotd-subs") | .id' | head -1)
+          LIST=$(curl -s -H "$AUTH" "$API?per_page=100")
+          echo "list: $(echo "$LIST" | jq -c '{success, errors, count: (.result // [] | length)}')"
+          ID=$(echo "$LIST" | jq -r '(.result // [])[] | select(.title=="wotd-subs") | .id' | head -1)
           if [ -z "$ID" ]; then
-            ID=$(curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -d '{"title":"wotd-subs"}' $API | jq -r '.result.id')
+            MADE=$(curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" -d '{"title":"wotd-subs"}' $API)
+            echo "create: $(echo "$MADE" | jq -c '{success, errors}')"
+            ID=$(echo "$MADE" | jq -r '.result.id // empty')
           fi
-          [ -n "$ID" ] && [ "$ID" != null ] || { echo "::error::could not create KV namespace"; exit 1; }
+          # Cloudflare's own errors are printed above (no secrets in them); a missing permission shows as code 10000
+          [ -n "$ID" ] && [ "$ID" != null ] || { echo "::error::could not create KV namespace (Cloudflare's reply is above)"; exit 1; }
           sed -i "s/__KV_ID__/$ID/" push/wrangler.toml
       - name: Deploy worker
         working-directory: push
