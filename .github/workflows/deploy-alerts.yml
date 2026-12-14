@@ -45,6 +45,10 @@ jobs:
             echo "create: $(echo "$MADE" | jq -c '{success, errors}')"
             ID=$(echo "$MADE" | jq -r '.result.id // empty')
           fi
+          if [ -z "$ID" ]; then   # the API refused the body (code 10010): let wrangler make it, from a folder with no wrangler.toml
+            OUT=$(cd /tmp && wrangler kv namespace create wotd-subs 2>&1 || true); echo "$OUT" | tail -5
+            ID=$(echo "$OUT" | grep -oE '[0-9a-f]{32}' | head -1)
+          fi
           # Cloudflare's own errors are printed above (no secrets in them); a missing permission shows as code 10000
           [ -n "$ID" ] && [ "$ID" != null ] || { echo "::error::could not create KV namespace (Cloudflare's reply is above)"; exit 1; }
           sed -i "s/__KV_ID__/$ID/" push/wrangler.toml
