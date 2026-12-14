@@ -1,1 +1,4 @@
-{"worker_url":"","vapid_public":""}
+{
+  "worker_url": "https://wotd-alerts.dailyche-c13532.workers.dev",
+  "vapid_public": "BD4NCieWFqYCf4EgEHCuvwy2ZMC78JO5MXqColvRltaDKVa5T_Y8m9D1TxONgz8UUDm2KpOJkgF2SfXCqJ1OPZY"
+}
