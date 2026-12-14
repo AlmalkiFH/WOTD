@@ -3,10 +3,10 @@
 // never change under the same hash, so they are cache-first; other assets are cache-first, refreshed in the background.
 // The alert names YOUR word: the push only wakes the phone, and the word is chosen here with the same code the page uses
 // (assets/pick.js), from your level and history in IndexedDB. Your level never has to leave the phone for this.
-importScripts('assets/pick.js?v=22');
+importScripts('assets/pick.js?v=23');
 
-const CACHE = 'wotd-v22';
-const CORE = ['./', './index.html', './assets/style.css?v=22', './assets/app.js?v=22', './assets/pick.js?v=22', './words.json',
+const CACHE = 'wotd-v23';
+const CORE = ['./', './index.html', './assets/style.css?v=23', './assets/app.js?v=23', './assets/pick.js?v=23', './assets/sync.js?v=23', './words.json',
   './calibration.json', './manifest.webmanifest',
   './assets/fonts/eb-garamond.woff2', './assets/fonts/eb-garamond-italic.woff2', './assets/fonts/eb-garamond-latin-ext.woff2'];
 
@@ -75,12 +75,7 @@ self.addEventListener('push', e => {
     .then(s => s && fetch(d.ack, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ endpoint: s.endpoint, day: d.day }) }))
     .catch(() => {});
-  // today's word is now in the history: send the pick's inputs, so the Home Screen widget shows the same word
-  const state = daily ? shown.then(() => Promise.all([WOTD.kvGet('workerUrl'), WOTD.kvGet('profile'), WOTD.historyAll(), WOTD.kvGet('settings')]))
-    .then(([url, profile, history, settings]) => url && profile && profile.code && fetch(url.replace(/\/$/, '') + '/pickstate', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(WOTD.pickState(profile.code, profile, history, settings || {})) }))
-    .catch(() => {}) : null;
-  e.waitUntil(Promise.all([shown, receipt, state]));
+  e.waitUntil(Promise.all([shown, receipt]));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();

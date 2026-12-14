@@ -49,6 +49,7 @@ jobs:
       - name: Tests
         run: |
           node tools/tests/pick.test.js
+          node tools/tests/sync.test.js
           python3 tools/tests/refill_test.py
           python3 tools/tests/bank_test.py
       - name: Commit changes

@@ -8,7 +8,7 @@
   var P = window.WOTD;
   var view = document.getElementById('view');
   var DATA = null, CAL = null, PUSH = null;
-  var S = { profile: null, history: [], settings: { region: 'us' } };   // mirror of IndexedDB
+  var S = { profile: null, history: [], settings: { region: 'us' }, code: null };   // mirror of IndexedDB; code: the profile code
 
   // ---------- small storage (prefixed; private browsing can throw) ----------
   var store = {
@@ -16,7 +16,6 @@
     set: function (k, v) { try { localStorage.setItem('wotd:' + k, JSON.stringify(v)); } catch (_) {} },
     del: function (k) { try { localStorage.removeItem('wotd:' + k); } catch (_) {} },
   };
-  function profileCode() { var s = ''; while (s.length < 10) s += Math.random().toString(36).slice(2); return 'p' + s.slice(0, 9); }
   function clientId() {
     var id = store.get('client', null);
     if (!id) { id = 'c' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36); store.set('client', id); }
@@ -52,8 +51,6 @@
   function reload() {
     return Promise.all([P.kvGet('profile'), P.historyAll(), P.kvGet('settings')]).then(function (r) {
       S.profile = r[0] || null; S.history = r[1]; S.settings = r[2] || { region: 'us' };
-      // the profile's own code (not the device's): the Home Screen widget finds this profile's pick inputs by it
-      if (S.profile && !S.profile.code) { S.profile.code = profileCode(); return P.kvSet('profile', S.profile).then(reload); }
       if (S.profile && S.profile.theta0 == null) { if (DATA) return upgradeProfile(); }
       else if (S.profile) P.migrate(S.profile);
     });
@@ -72,8 +69,8 @@
     P.relevel(p, DATA);
     return P.kvSet('profile', p);
   }
-  function ensureToday() { return P.todayPick(DATA).then(function (rec) { return reload().then(function () { sendPickState(); return rec; }); }); }
-  function saveProfile() { return P.kvSet('profile', S.profile).then(reload).then(function () { sendProfile(); }); }
+  function ensureToday() { return P.todayPick(DATA).then(function (rec) { return reload().then(function () { scheduleSync(); return rec; }); }); }
+  function saveProfile() { return P.kvSet('profile', S.profile).then(reload).then(function () { scheduleSync(); }); }
   function loadCal() {
     if (CAL) return Promise.resolve(CAL);
     return fetch('calibration.json', { cache: 'no-cache' }).then(function (r) { return r.json(); }).then(function (c) { CAL = c; return c; });
@@ -347,7 +344,7 @@
       return need(ids);
     }).then(function () {
       var items = reviewItems(), quiz = quizItems();
-      store.set('reviewed', today()); paintDot();
+      store.set('reviewed', today()); paintDot(); scheduleSync();
       var h = '<h1 class="page-title">Review</h1><p class="lede">Before you look, say the meaning and one sentence using it, out loud or in your head.</p>';
       if (!items.length) {
         var next = 4 - S.history.length;
@@ -449,6 +446,9 @@
       return '<li><span class="t">' + esc(r.term) + '</span><span class="st">' + st + '</span><button class="link" type="button" data-unreq="' + i + '" aria-label="Remove ' + esc(r.term) + '">Remove</button></li>';
     }).join('') + '</ul>';
   }
+  function codeForm() {
+    return '<form id="code-import" class="addw"><input type="text" id="code-import-in" maxlength="40" placeholder="e.g. R369 3VWV" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase;letter-spacing:1px;text-align:center" aria-label="Profile code from another device"><button class="btn primary" type="submit">Use</button></form>';
+  }
   function vProfile() {
     var p = S.profile, h = '<h1 class="page-title">Profile</h1>';
     h += '<section class="set"><h2>Your English</h2>' + regionSwitch()
@@ -474,25 +474,15 @@
     var nSeen = S.history.length, nUsed = Object.keys(usedIt()).length, nFav = store.get('favs', []).length;
     h += '<section class="set"><h2>So far</h2><p class="stats"><span><b>' + nSeen + '</b> ' + (nSeen === 1 ? 'word' : 'words') + '</span><span><b>' + nUsed + '</b> used in real life</span><span><b>' + nFav + '</b> saved</span></p></section>';
     h += '<section class="set"><h2>Daily alert</h2><p class="small">12:30 PM Riyadh time. Turn it on or off with the bell at the top.</p></section>';
-    h += '<section class="set"><h2>On iPhone</h2><p class="small">Safari and the Home Screen app keep separate data, so use the one you take alerts in: the Home Screen app.</p></section>';
-    // Seed section
-    var seed = encodeSeed();
-    h += '<section class="set"><h2>Seed</h2>';
-    if (seed) {
-      h += '<p class="small">Your seed code:</p><p class="sync-code" id="seed-code">' + esc(seed) + '</p>'
-        + '<p class="small">Enter this on another device to jump-start it at your level and today\'s word.</p>';
-    } else {
-      h += '<p class="small">Complete the level test to get a seed code you can share with another device.</p>';
-    }
-    h += '<div id="seed-import-wrap"><p class="small" style="margin-top:16px">Have a seed from another device?</p>'
-      + '<form id="seed-import" class="addw"><input type="text" id="seed-import-in" maxlength="5" placeholder="e.g. 1H037" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:2px;text-align:center" aria-label="Seed code from another device"><button class="btn primary" type="submit">Apply</button></form></div>';
-    h += '</section>';
-    // the profile's code, which the Home Screen widget uses to find this profile's pick inputs at the alert service.
-    // It belongs to the profile, so a new device (or this one after a reinstall) can take it over and the widget follows.
-    if (PUSH && PUSH.worker_url && S.profile && S.profile.code) h += '<section class="set"><h2>Home Screen widget</h2><p class="small">Profile code:</p><p class="sync-code" style="font-size:18px;letter-spacing:1px">' + esc(S.profile.code) + '</p>'
-      + '<p class="small muted">The widget uses this code to show your profile’s word. On a new device, enter it here so the widget follows that device.</p>'
-      + '<form id="code-import" class="addw"><input type="text" id="code-import-in" maxlength="40" placeholder="Profile code from another device" autocomplete="off" autocapitalize="none" spellcheck="false" style="text-align:center" aria-label="Profile code from another device"><button class="btn primary" type="submit">Use</button></form></section>';
-    h += '<p class="small muted">Your level, history and favourites are kept on this device; use the seed code above to start another device at the same place. Your level, ratings and requested words are also sent to the alert service, with no name attached, so new words can be written for your level. So are your word history and the inputs of the daily pick, so the Home Screen widget can show the same word.</p>';
+    // one profile, one code: restores the profile on another device and keeps them in step; the widget follows it
+    h += '<section class="set"><h2>Your profile</h2>';
+    if (S.code) h += '<p class="small">Profile code:</p><p class="sync-code" id="profile-code">' + esc(X.showCode(S.code)) + '</p>'
+      + '<p class="acts" style="margin-top:10px"><button class="btn" type="button" data-copycode="1">Copy code</button></p>'
+      + '<p class="small muted" id="sync-status">' + esc(syncedText()) + '</p>';
+    h += '<p class="small">Your level, words, favourites, ratings, “used it” marks, requests and skips are kept in this profile. Enter its code on another device and both stay in step; the Home Screen widget follows it too.</p>'
+      + '<p class="small" style="margin-top:16px">Have a code from another device? (An old 5-character seed code works here too.)</p>' + codeForm() + '</section>';
+    h += '<section class="set"><h2>On iPhone</h2><p class="small">Safari and the Home Screen app keep separate data. Enter your profile code in both and they share one profile.</p></section>';
+    h += '<p class="small muted">Your profile is kept at Aptly’s alert service under its code, with no name attached, so it can follow you between devices. Its level and requested words also tell the daily top-up which levels to write for.</p>';
     h += '<details class="credits small muted"><summary>Version ' + VERSION + ' &middot; Sources and licences</summary>'
       + '<p>Aptly is free. Its words are written in-house; facts and scores come from these open sources:</p><ul>' + CREDITS.map(function (c) { return '<li>' + c + '</li>'; }).join('') + '</ul></details>';
     view.innerHTML = h;
@@ -513,7 +503,9 @@
       + '<li><span class="k k-unk">&larr;</span><span><b>Swipe left</b> if you don’t know it.</span></li></ul>'
       + '<p class="small">Two of the 20 are made-up words, as in real vocabulary tests. Claiming to know one lowers your level a little, to allow for guessing.</p>'
       + '<p class="acts"><button class="btn primary" type="button" data-test="start">Start</button>'
-      + (redo ? '<a class="btn" href="#/profile">Cancel</a>' : '<button class="btn" type="button" data-test="skip">Not now</button>') + '</p></div>';
+      + (redo ? '<a class="btn" href="#/profile">Cancel</a>' : '<button class="btn" type="button" data-test="skip">Not now</button>') + '</p>'
+      + (redo || !syncReady() ? '' : '<p class="small" style="margin-top:22px"><b>Already use Aptly on another device?</b> Enter your profile code instead of taking the test.</p>' + codeForm())
+      + '</div>';
   }
   function vLevelDeck() {
     document.body.classList.add('deck-open');
@@ -583,7 +575,7 @@
   }
   function finishTest() {
     var prof = P.testResult(T.st), hadToday = !!histOn(today()), old = S.profile;
-    if (old) { prof.skipped = old.skipped || []; prof.requests = old.requests || []; prof.code = old.code; }   // keep your skips, requests and profile code
+    if (old) { prof.skipped = old.skipped || []; prof.requests = old.requests || []; }   // keep your skips and requests
     else prof.requests = store.get('requests', []);
     T = null; document.body.classList.remove('deck-open');
     P.kvSet('profile', prof).then(reload).then(function () {
@@ -601,52 +593,120 @@
   }
   function vLevel() { return loadCal().then(function () { T = null; vLevelIntro(); }); }
 
-  // ---------- level sync (so the next batch of words can be written for your level) ----------
-  function sendProfile() {
-    sendPickState();
-    var p = S.profile; if (!p || !PUSH || !PUSH.worker_url) return;
-    var stamp = [p.at, p.theta, p.ratings || 0, (p.requests || []).length, (p.skipped || []).length, S.history.length, R(), Object.keys(usedIt()).length].join('|');
-    if (store.get('profileSent', '') === stamp) return;
-    var w = P.windowFor(p);
-    fetch(PUSH.worker_url.replace(/\/$/, '') + '/profile', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ client: clientId(), at: p.at, edge: p.edge, theta: p.theta, sigma: p.sigma, ratings: p.ratings || 0, window: w, region: R(),
-        fakesClaimed: p.fakesClaimed, targetWords: p.targetWords, unknownWords: p.unknownWords, usedWords: p.usedWords, answers: p.answers,
-        requests: (p.requests || []).map(function (r) { return r.term; }), skipped: p.skipped || [], usedIt: Object.keys(usedIt()),
-        seen: S.history.map(function (h) { return h.id; }) }) })
-      .then(function (r) { if (r.ok) store.set('profileSent', stamp); }).catch(function () {});
+  // ---------- the profile, live on every device that uses its code (assets/sync.js, push/worker.js /p/<code>) ----------
+  // This device keeps working on its own copy; a sync sends what changed here, the service merges it with what changed
+  // elsewhere (the later change of each thing wins) and sends the whole profile back, which is then written here.
+  // It runs a moment after every change, when the app comes to the front, and when the app starts.
+  var X = window.AptlySync, SYNC = { busy: false, again: false, timer: null, last: store.get('syncLast', 0), error: null };
+  function sendProfile() { scheduleSync(); }                     // the old name, kept for the places that change things
+  function localState() {
+    var ratings = {};
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('wotd:r:') === 0) { var v = JSON.parse(localStorage.getItem(k)); if (v) ratings[k.slice(7)] = v; }
+      }
+    } catch (_) {}
+    return { profile: S.profile, history: S.history, region: R(), favs: store.get('favs', []), ratings: ratings, usedIt: usedIt(),
+      reviewed: store.get('reviewed', null), requests: store.get('requests', []) };
   }
-
-  // ---------- the pick's inputs, for the Home Screen widget ----------
-  // The widget runs the same pickFor (assets/pick.js) on these, so it shows the word this phone shows. Sent only when
-  // something in them changed: a new day's word, a rating that moved the level, a skip, a request, the variety.
-  function fnv(s) { var h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
-  function sendPickState() {
-    if (!PUSH || !PUSH.worker_url || !S.profile || !S.profile.code) return;
-    var body = JSON.stringify(P.pickState(S.profile.code, S.profile, S.history, S.settings)), stamp = fnv(body);
-    if (store.get('pickSent', '') === stamp) return;
-    fetch(PUSH.worker_url.replace(/\/$/, '') + '/pickstate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body })
-      .then(function (r) { if (r.ok) store.set('pickSent', stamp); }).catch(function () {});
+  function syncBase() { return store.get('syncBase', null) || { synced: false, entries: {} }; }
+  function syncReady() { return !!(PUSH && PUSH.worker_url && S.code && DATA && X); }
+  function relevelFn(p) { P.migrate(p); return P.relevel(p, DATA); }
+  // force: also when nothing changed here (to fetch what changed on the other devices)
+  function scheduleSync(ms, force) {
+    if (!syncReady()) return;
+    if (!force) { var b = syncBase(), now = Date.now(); if (b.synced && !Object.keys(X.diff(X.values(localState(), b, now), b, now)).length) return; }
+    clearTimeout(SYNC.timer); SYNC.timer = setTimeout(syncNow, ms == null ? 1200 : ms);
+  }
+  function syncNow() {
+    if (!syncReady()) return Promise.resolve();
+    if (SYNC.busy) { SYNC.again = true; return Promise.resolve(); }
+    SYNC.busy = true;
+    var base = syncBase(), now0 = Date.now(), st0 = localState(), sent = X.diff(X.values(st0, base, now0), base, now0);
+    var sentBase = { synced: base.synced, entries: X.merge(base.entries, sent) }, code = S.code;
+    return fetch(PUSH.worker_url.replace(/\/$/, '') + '/p/' + code, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entries: sent, meta: X.meta(st0, sentBase.entries) }) })
+      .then(function (r) { if (!r.ok) throw new Error('The profile service answered ' + r.status); return r.json(); })
+      .then(function (res) {
+        if (code !== S.code) return;                                       // the code was changed meanwhile
+        // what changed here while the request was out is not lost: it goes on top, and out with the next sync
+        var now1 = Date.now(), cur = localState(), during = X.diff(X.values(cur, sentBase, now1), sentBase, now1);
+        var fin = X.merge(res.entries || {}, during), st = X.apply(fin, relevelFn), fb = { synced: true, entries: fin };
+        var differs = !X.same(X.values(st, fb, now1), X.values(cur, fb, now1));
+        store.set('syncBase', fb); SYNC.last = Date.now(); store.set('syncLast', SYNC.last); SYNC.error = null;
+        if (Object.keys(during).length) SYNC.again = true;
+        if (differs) return writeState(st).then(function () { if (!T) route(); });
+      })
+      .catch(function (e) { SYNC.error = String(e && e.message || e); })
+      .then(function () { SYNC.busy = false; paintSync(); if (SYNC.again) { SYNC.again = false; scheduleSync(300, true); } });
+  }
+  // write a synced profile into this device's storage
+  function writeState(st) {
+    var ops = [], have = {}, want = {};
+    if (st.profile) ops.push(P.kvSet('profile', st.profile));
+    if (st.region !== R()) { S.settings.region = st.region; ops.push(P.kvSet('settings', S.settings)); }
+    S.history.forEach(function (h) { have[h.date] = h; });
+    st.history.forEach(function (h) { want[h.date] = h; });
+    Object.keys(have).forEach(function (d) { if (!want[d]) ops.push(P.historyDelete(d)); });
+    st.history.forEach(function (h) {
+      var o = have[h.date];
+      if (!o || o.id !== h.id || o.no !== h.no || o.day !== h.day || o.theta !== h.theta || o.region !== h.region)
+        ops.push(P.historyAdd({ date: h.date, id: h.id, no: h.no, day: h.day, theta: h.theta, region: h.region }));
+    });
+    store.set('favs', st.favs); store.set('usedIt', st.usedIt);
+    if (st.reviewed) store.set('reviewed', st.reviewed); else store.del('reviewed');
+    if (!st.profile) store.set('requests', st.requests);
+    var keep = {}; Object.keys(st.ratings).forEach(function (id) { keep[id] = 1; store.set('r:' + id, st.ratings[id]); });
+    try {
+      var gone = [];
+      for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf('wotd:r:') === 0 && !keep[k.slice(7)]) gone.push(k); }
+      gone.forEach(function (k) { localStorage.removeItem(k); });
+    } catch (_) {}
+    return Promise.all(ops).then(reload).then(paintDot);
+  }
+  // this device's profile code: kept in IndexedDB; a profile from before the sync had it in the profile itself
+  function ensureCode() {
+    return P.kvGet('code').then(function (c) {
+      if (!c) { c = (S.profile && S.profile.code) || X.newCode(); return P.kvSet('code', c).then(function () { return c; }); }
+      return c;
+    }).then(function (c) { S.code = c; });
+  }
+  // take up a profile from another device: its code, or a 5-character seed code from before
+  function useCode(raw) {
+    var c = X.readCode(raw);
+    if (c.length === 5) return applySeed(c.toUpperCase()).then(function (ok) {
+      if (!ok) return toast('That seed code is not valid. Check it and try again.');
+      route(); toast('Seed applied: your level is set. Your profile code stays as it is.');
+    });
+    if (!/^[a-z0-9]{8,40}$/.test(c)) { toast('Enter the profile code as shown on your other device.'); return Promise.resolve(); }
+    if (c === S.code) { toast('This device already uses that profile.'); return Promise.resolve(); }
+    if (!syncReady()) { toast('The profile service can’t be reached right now. Try again in a moment.'); return Promise.resolve(); }
+    return fetch(PUSH.worker_url.replace(/\/$/, '') + '/p/' + c).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (res) {
+        if (!res.entries || !Object.keys(res.entries).length) { toast('No profile has that code. Check it and try again.'); return; }
+        // today's word on this device was drawn without the profile: draw it again from the profile
+        return P.historyDelete(today()).then(function () { return P.kvSet('code', c); }).then(function () {
+          S.code = c; store.set('syncBase', { synced: false, entries: {} });
+          return reload().then(syncNow).then(function () {
+            route();
+            toast(SYNC.error ? 'Profile code set. It will sync once the service can be reached.' : 'Profile restored. This device now shares it, and stays in step with the others.');
+          });
+        });
+      })
+      .catch(function () { toast('The profile service can’t be reached right now. Try again in a moment.'); });
+  }
+  function paintSync() { var el = document.getElementById('sync-status'); if (el) el.textContent = syncedText(); }
+  function syncedText() {
+    if (!syncReady()) return 'Sync is off: the profile service can’t be reached.';
+    if (SYNC.error && !SYNC.last) return 'Not synced yet: ' + SYNC.error + '.';
+    if (!SYNC.last) return 'Not synced yet.';
+    var min = Math.round((Date.now() - SYNC.last) / 60000);
+    return (SYNC.error ? 'Last synced ' : 'Synced ') + (min < 1 ? 'just now' : min < 60 ? min + ' min ago' : min < 1440 ? Math.round(min / 60) + ' h ago' : Math.round(min / 1440) + ' days ago') + '.';
   }
 
   // ---------- seed (portable jump-start) ----------
-  // 5-char code encoding theta + region + today's word index.
-  // Lets a new device start at the right level and skip today's word.
-  function encodeSeed() {
-    if (!S.profile || !DATA) return null;
-    var th = Math.round(S.profile.theta * 10);           // e.g. 4.32 → 43
-    if (th < 0) th = 0; if (th > 99) th = 99;
-    var rBit = R() === 'uk' ? 1 : 0;
-    var rec = histOn(today()), wIdx = 0;
-    if (rec) {
-      for (var i = 0; i < DATA.entries.length; i++) { if (DATA.entries[i].id === rec.id) { wIdx = i; break; } }
-    }
-    var t0 = th.toString(36).toUpperCase();              // 0-99 → 0..2R  (always 1-2 chars)
-    if (t0.length < 2) t0 = '0' + t0;
-    var w0 = wIdx.toString(36).toUpperCase();
-    if (w0.length < 2) w0 = '0' + w0;
-    return t0 + rBit + w0;                               // 5 chars: TT R WW
-  }
-
+  // An old 5-character seed code (theta + region + that day's word index), still accepted by the profile code field.
   function decodeSeed(code) {
     if (!code || !DATA) return null;
     code = code.replace(/[^A-Z0-9]/gi, '').toUpperCase();
@@ -736,10 +796,15 @@
       var body = document.getElementById('lib-body'); if (body) { body.innerHTML = libBody(); if (libTab === 'archive') bindArchiveSearch(); }
       return;
     }
+    if (d.copycode) {
+      var txt = X.showCode(S.code);
+      (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(function () { toast('Profile code copied.'); }, function () { toast('Your profile code: ' + txt); });
+      return;
+    }
     if (d.fav) {
       var favs = store.get('favs', []), i = favs.indexOf(d.fav);
       if (i >= 0) favs.splice(i, 1); else favs.push(d.fav);
-      store.set('favs', favs); t.setAttribute('aria-pressed', String(i < 0)); return;
+      store.set('favs', favs); t.setAttribute('aria-pressed', String(i < 0)); scheduleSync(); return;
     }
     if (d.used) { toggleUsed(d.used, t); return; }
     if (d.share) { share(d.share); return; }
@@ -755,24 +820,8 @@
   view.addEventListener('submit', function (ev) {
     if (ev.target.id === 'code-import') {
       ev.preventDefault();
-      var code = document.getElementById('code-import-in').value.trim().toLowerCase();
-      if (!/^[a-z0-9]{8,40}$/.test(code)) { toast('Enter the profile code: letters and digits, as shown on your other device.'); return; }
-      if (!S.profile) { toast('Take the level test or apply a seed first.'); return; }
-      S.profile.code = code; store.del('pickSent');
-      P.kvSet('profile', S.profile).then(reload).then(function () { sendPickState(); vProfile(); toast('Profile code set. The widget now follows this device.'); });
-      return;
-    }
-    if (ev.target.id === 'seed-import') {
-      ev.preventDefault();
-      var inp = document.getElementById('seed-import-in'), code = inp.value.trim().toUpperCase();
-      if (!code || code.length !== 5) { toast('Enter the 5-character seed code.'); return; }
-      var d = decodeSeed(code);
-      if (!d) { toast('Invalid seed. Check the code and try again.'); return; }
-      var btn = ev.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Applying…';
-      applySeed(code).then(function (ok) {
-        if (ok) { route(); toast('Seed applied: level ' + levelText(P.cefr(d.theta, DATA.scale)) + (d.wordId ? ', starting from "' + d.wordId.replace(/-/g, ' ') + '"' : '') + '.'); }
-        else { btn.disabled = false; btn.textContent = 'Apply'; toast('Could not apply seed.'); }
-      });
+      var btn0 = ev.target.querySelector('button'); btn0.disabled = true;
+      useCode(document.getElementById('code-import-in').value).then(function () { btn0.disabled = false; });
       return;
     }
     if (ev.target.id !== 'addw') return;
@@ -977,9 +1026,9 @@
     });
   }
   window.addEventListener('hashchange', route);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden && DATA) { refresh(); } });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && DATA) { refresh(); scheduleSync(400, true); } });
 
-  Promise.all([loadIndex(), reload()]).then(function () {
+  Promise.all([loadIndex(), reload().then(ensureCode)]).then(function () {
     return (S.profile && S.profile.theta0 == null) ? upgradeProfile() : null;
   }).then(function () {
     shownDate = today(); topDate(); route();
@@ -989,7 +1038,7 @@
   });
 
   // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '22 · 14 Dec 2026';
+  var VERSION = '23 · 15 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
@@ -1003,9 +1052,7 @@
   // ---------- daily alert (Web Push; on iPhone it works from the Home Screen app) ----------
   fetch('push/deployed.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (p) {
     if (p && p.worker_url && p.vapid_public) {
-      PUSH = p; bellSetup(); setTimeout(sendProfile, 1500);
-      // the service worker has no localStorage: it reads this to send the pick's inputs after the 12:30 alert
-      P.kvSet('workerUrl', p.worker_url).catch(function () {});
+      PUSH = p; bellSetup(); paintSync(); scheduleSync(1000, true);
     }
     else bellPending();
   }).catch(bellPending);

@@ -24,8 +24,9 @@ Live at **https://almalkifh.github.io/WOTD/**. Add it to the iPhone Home Screen,
 | CEFR scale | `tools/cefr.py` → `data/cefr.json` → `words.json` `scale` | Where each CEFR level (A1–C2) and an average native speaker sit on the level scale, from the CEFR-J Wordlist 1.5 (Tono Laboratory, TUFS), the Octanove Vocabulary Profile C1/C2 (CC BY-SA 4.0) and Brysbaert et al. (2016). Only the numbers are stored. |
 | Shared logic | `assets/pick.js` | Used by the page **and** the service worker: the adaptive 20-card test, the level → daily-word window, the daily pick, rating drift, IndexedDB. |
 | App | `index.html`, `assets/app.js`, `assets/style.css` | Level test (swipe), Today, Review (3/10/30 days), Saved, Archive, Settings. Level and history in IndexedDB; favourites and ratings in localStorage (`wotd:` keys). |
+| Profile sync | `assets/sync.js`, `/p/<code>` on the alert service | One profile per profile code: level, word history, favourites, ratings, "used it", review day, requests, skips, variety. Every device that enters the code shares it live (each thing merges on its own; the later change wins), and the Aptly Home Screen widget reads it. `node tools/tests/sync.test.js`. |
 | Offline + alert display | `sw.js` | Caches the app. On the daily push it works out *your* word with `pick.js` and shows it, then sends a delivery receipt. |
-| Alert service | `push/worker.js`, `push/wrangler.toml` | Cloudflare Worker `wotd-alerts`, separate from the ChE Mētis one. Sends the day's word at 09:30 UTC, stores ratings. |
+| Alert service | `push/worker.js`, `push/wrangler.toml` | Cloudflare Worker `wotd-alerts`, separate from the ChE Mētis one. Sends the day's word at 09:30 UTC, stores ratings and the synced profiles. |
 | Deploy | `.github/workflows/deploy-alerts.yml` | Deploys the worker on changes to `push/`; first run creates the push keys and writes `push/deployed.json`. |
 | Status | `.github/workflows/alerts-status.yml` | Run by hand: subscribers, last day sent, receipts, ratings per entry. |
 
@@ -53,6 +54,6 @@ Word choice: follow [`docs/WRITER.md`](docs/WRITER.md); `python3 tools/refill.py
 
 Fonts: EB Garamond (SIL Open Font License, `assets/fonts/OFL-EB-Garamond.txt`).
 
-## Parked
+## Profile and sync
 
-- **Cloud sync** (history, favourites, ratings and level kept in step across devices). Removed from Profile on 11 Dec 2026: the 5-character seed code covers starting a new device at the same level and place. The app code is in git history (commit 4aa493f); the `/sync/*` routes remain in `push/worker.js`, unused.
+The Profile page shows one **profile code** (8 letters and digits). Entering it on another device, or on the welcome screen instead of the level test, takes up that profile; from then on both devices stay in step. An old 5-character seed code is still accepted in the same field. The alert service keeps each profile under `p:<code>` with a level summary (`meta`: level, variety, requests) that `GET /levels` and `GET /reader` read for the daily top-up; `GET /status` shows counts only.

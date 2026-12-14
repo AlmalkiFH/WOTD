@@ -9,13 +9,12 @@
 //   POST /ack          body = { endpoint, day }              -> the phone's receipt: the alert reached it
 //   POST /test         body = { endpoint }                   -> a test alert to that phone (once per 5 min)
 //   POST /rate         body = { client, id, rating }         -> too easy / just right / too obscure, per entry
-//   POST /profile      body = { client, theta, region, ... } -> your level, variety of English, requests and history,
-//                                                              so the daily top-up writes new words for you
-//   POST /pickstate    body = { client, region, history, profile } -> what this phone's daily pick is made from
-//   GET  /pickstate?c= -> that, for the Aptly Home Screen widget, which runs the same pickFor and shows the same word
-//   GET  /reader       -> the most recent profile only, compact (read by the daily top-up)
+//   GET  /p/<code>     -> a profile: every entry of it (assets/sync.js)
+//   POST /p/<code>     body = { entries, meta }              -> merges the entries (the later change of each wins), keeps
+//                                                              the level summary, returns the merged profile
+//   GET  /reader       -> the most recently active reader's level and requests, no code or history (daily top-up)
 //   GET  /levels       -> readers per level band, last 30 days, counts only (the daily top-up writes where readers are)
-//   GET  /status       -> subscribers, last day sent, delivery receipts, ratings
+//   GET  /status       -> subscribers, last day sent, delivery receipts, ratings, counts of profiles (no contents)
 // Only push-service hosts are accepted as endpoints, so the list cannot be abused to send requests elsewhere.
 
 const ALLOWED_HOSTS = [/\.push\.apple\.com$/, /^fcm\.googleapis\.com$/, /\.notify\.windows\.com$/,
@@ -149,12 +148,26 @@ async function listAll(env, prefix) {
   return out;
 }
 
+// keys of a profile entry (assets/sync.js)
+const ENTRY_KEY = /^(level|region|reviewed|h:\d{4}-\d{2}-\d{2}|[frus]:[a-z0-9-]{1,60}|q:[a-z' -]{1,60})$/;
+// the readers active in the last `days` days, most recent first: their level summary only
+async function readersSince(env, days) {
+  const since = new Date(Date.now() - days * 864e5).toISOString(), out = [];
+  for (const k of await listAll(env, 'p:')) {
+    if (!(k.metadata && k.metadata.updated >= since)) continue;
+    const rec = await env.SUBS.get(k.name, 'json');
+    if (rec && rec.meta) { const { t, ...m } = rec.meta; out.push({ ...m, received: rec.updated }); }
+  }
+  return out.sort((a, b) => (a.received < b.received ? 1 : -1));
+}
+
 export { tick };
 export default {
   async fetch(req, env) {
     const { pathname } = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors(env) });
     if (req.method === 'GET' && pathname === '/status') {
+      // counts only: no profile, code or word history is listed here
       const subs = await listAll(env, 'sub:');
       const lastday = Number(await env.SUBS.get('lastday') || 0);
       const acks = (await listAll(env, `ack:${lastday}:`)).map(k => k.metadata && k.metadata.at).sort();
@@ -163,125 +176,61 @@ export default {
         const id = k.name.split(':')[1], r = k.metadata && k.metadata.r; if (!r) continue;
         ratings[id] = ratings[id] || { easy: 0, right: 0, obscure: 0 }; ratings[id][r] = (ratings[id][r] || 0) + 1;
       }
-      const profiles = [];
-      for (const k of await listAll(env, 'profile:')) { const p = await env.SUBS.get(k.name, 'json'); if (p) profiles.push(p); }
-      profiles.sort((a, b) => (a.received < b.received ? 1 : -1));
+      const readers = await readersSince(env, 30);
       return json(env, { subscribers: subs.length, lastday, sending: !!(await env.SUBS.get('job')), lastsend: await env.SUBS.get('lastsend', 'json'),
         delivery: { day: lastday, received: acks.length, first_received: acks[0] || null, last_received: acks[acks.length - 1] || null },
-        ratings, profiles });
+        ratings, profiles: (await listAll(env, 'p:')).length, active_30_days: readers.length });
     }
     if (req.method === 'GET' && pathname === '/levels') {
       // how many readers sit at each level band (where their daily words come from), active in the last 30 days.
       // Counts only: the daily writer shares out its writing by these, so the list grows where readers are.
       const since = new Date(Date.now() - 30 * 864e5).toISOString(), bands = {};
-      let readers = 0;
-      for (const k of await listAll(env, 'profile:')) {
-        const p = await env.SUBS.get(k.name, 'json');
-        if (!p || !(p.received >= since) || typeof p.theta !== 'number') continue;
-        const b = String(Math.max(1, Math.min(7, Math.round(p.theta + 0.5))));
-        bands[b] = (bands[b] || 0) + 1; readers++;
-      }
-      return json(env, { readers, since, bands });
+      const readers = (await readersSince(env, 30)).filter(m => typeof m.theta === 'number');
+      for (const m of readers) { const b = String(Math.max(1, Math.min(7, Math.round(m.theta + 0.5)))); bands[b] = (bands[b] || 0) + 1; }
+      return json(env, { readers: readers.length, since, bands });
     }
     if (req.method === 'GET' && pathname === '/reader') {
-      let best = null;
-      for (const k of await listAll(env, 'profile:')) { const p = await env.SUBS.get(k.name, 'json'); if (p && (!best || p.received > best.received)) best = p; }
-      if (!best) return json(env, { reader: null });
-      const { answers, unknownWords, usedWords, ...compact } = best;
-      return json(env, { reader: compact });
+      // the most recently active reader's level and requested words, with no code and no history (the daily top-up)
+      const readers = await readersSince(env, 3650);
+      return json(env, { reader: readers.length ? readers[0] : null });
     }
     if (req.method === 'GET' && pathname === '/pickstate') {
-      // the inputs of one phone's daily pick (pick.js pickFor), read by the Aptly Home Screen widget, which runs the
-      // same pickFor on them and so shows the same word. Found only by the phone's random client code.
+      // read-only, for the move to /p/<code>: what a phone sent before version 23, until it opens version 23 once
       const c = new URL(req.url).searchParams.get('c') || '';
       if (!/^[a-z0-9]{8,40}$/.test(c)) return json(env, { error: 'bad request' }, 400);
       return json(env, { state: await env.SUBS.get(`pickstate:${c}`, 'json') });
     }
+    // ---- Profiles: one per profile code, live on every device that uses the code (assets/sync.js) ----
+    const pm = pathname.match(/^\/p\/([a-z0-9]{8,40})$/);
+    if (pm) {
+      const key = `p:${pm[1]}`, rec = (await env.SUBS.get(key, 'json')) || { entries: {} };
+      if (req.method === 'GET') return json(env, { entries: rec.entries, updated: rec.updated || null });
+      if (req.method !== 'POST') return json(env, { error: 'not found' }, 404);
+      let body; try { body = await req.json(); } catch { return json(env, { error: 'bad json' }, 400); }
+      const incoming = body && body.entries && typeof body.entries === 'object' ? body.entries : {};
+      const merged = { ...rec.entries }; let changed = false;
+      for (const [k, e] of Object.entries(incoming)) {
+        if (!ENTRY_KEY.test(k) || !e || typeof e.t !== 'number' || !Number.isFinite(e.t) || e.t < 0 || e.t > Date.now() + 864e5) return json(env, { error: 'bad entry ' + k.slice(0, 40) }, 400);
+        if (JSON.stringify(e.v === undefined ? null : e.v).length > 8192) return json(env, { error: 'entry too large ' + k.slice(0, 40) }, 400);
+        if (!merged[k] || e.t > merged[k].t) { merged[k] = { v: e.v === undefined ? null : e.v, t: e.t }; changed = true; }
+      }
+      const m = body.meta && typeof body.meta === 'object' ? body.meta : null;
+      const fresh = m && (!rec.meta || !(rec.meta.t > (Number(m.t) || 0)));   // an older summary does not replace a newer one
+      const meta = fresh ? { t: Number(m.t) || 0, theta: typeof m.theta === 'number' && m.theta >= -2 && m.theta <= 7 ? m.theta : null, region: m.region === 'uk' ? 'uk' : 'us',
+        ratings: Math.max(0, Math.min(100000, Number(m.ratings) || 0)),
+        requests: (Array.isArray(m.requests) ? m.requests : []).map(String).filter(w => /^[a-z' -]{1,40}$/i.test(w)).slice(0, 25) } : rec.meta || null;
+      const metaChanged = JSON.stringify(meta) !== JSON.stringify(rec.meta || null);
+      if (changed || metaChanged) {
+        const out = { entries: merged, meta, updated: new Date().toISOString() };
+        const blob = JSON.stringify(out);
+        if (blob.length > 1048576) return json(env, { error: 'profile too large' }, 400);
+        await env.SUBS.put(key, blob, { metadata: { updated: out.updated } });
+        return json(env, { entries: merged, updated: out.updated });
+      }
+      return json(env, { entries: merged, updated: rec.updated || null });
+    }
     if (req.method !== 'POST') return json(env, { error: 'not found' }, 404);
     let body; try { body = await req.json(); } catch { return json(env, { error: 'bad json' }, 400); }
-    if (pathname === '/profile') {
-      const b = body || {}, words = a => (Array.isArray(a) ? a : []).filter(w => /^[a-z' -]{1,40}$/i.test(String(w))).slice(0, 25);
-      const ids = (a, n = 300) => (Array.isArray(a) ? a : []).filter(x => /^[a-z0-9-]{1,60}$/.test(String(x))).slice(-n);
-      if (!/^[a-z0-9]{8,40}$/.test(String(b.client)) || typeof b.edge !== 'number' || b.edge < -2 || b.edge > 7) return json(env, { error: 'bad request' }, 400);
-      const p = {   // no client id is stored in the value, so /status (and the repo copy of it) carries no identifier
-        received: new Date().toISOString(), taken: String(b.at || '').slice(0, 30), edge: Math.round(b.edge * 100) / 100,
-        shift: Math.max(-2, Math.min(2, Number(b.shift) || 0)), window: (Array.isArray(b.window) ? b.window : []).slice(0, 2).map(Number),
-        fakesClaimed: Math.max(0, Math.min(2, Number(b.fakesClaimed) || 0)),
-        theta: Math.round(Math.max(-2, Math.min(7, Number.isFinite(Number(b.theta)) ? Number(b.theta) : b.edge)) * 100) / 100, sigma: Math.round((Number(b.sigma) || 0.6) * 100) / 100,
-        ratings: Math.max(0, Math.min(100000, Number(b.ratings) || 0)), region: b.region === 'uk' ? 'uk' : 'us',
-        requests: words(b.requests), skipped: ids(b.skipped), usedIt: ids(b.usedIt), seen: ids(b.seen, 1000),
-        targetWords: words(b.targetWords), unknownWords: words(b.unknownWords), usedWords: words(b.usedWords),
-        answers: (Array.isArray(b.answers) ? b.answers : []).slice(0, 20).map(x => ({ w: String(x.w).slice(0, 40), band: Number.isFinite(Number(x.band)) && x.band !== null ? Number(x.band) : null, a: String(x.a).slice(0, 10), fake: !!x.fake })),
-      };
-      await env.SUBS.put(`profile:${b.client}`, JSON.stringify(p));
-      return json(env, { ok: true });
-    }
-    if (pathname === '/pickstate') {
-      // kept exactly as pickFor reads it: `at` seeds the draw, so it is stored as sent
-      const b = body || {}, p = b.profile, slug = x => /^[a-z0-9-]{1,60}$/.test(String(x));
-      if (!/^[a-z0-9]{8,40}$/.test(String(b.client))) return json(env, { error: 'bad request' }, 400);
-      const ids = (a, n) => (Array.isArray(a) ? a : []).map(String).filter(slug).slice(-n);
-      const num = x => (typeof x === 'number' && Number.isFinite(x) ? x : null);
-      const history = (Array.isArray(b.history) ? b.history : [])
-        .filter(h => h && /^\d{4}-\d{2}-\d{2}$/.test(String(h.date)) && slug(h.id)).map(h => ({ date: String(h.date), id: String(h.id) })).slice(-3000);
-      const profile = p && typeof p === 'object' ? {
-        at: p.at == null ? null : String(p.at).slice(0, 40), theta: num(p.theta), edge: num(p.edge), shift: num(p.shift),
-        used: ids(p.used, 1000), skipped: ids(p.skipped, 3000), targets: ids(p.targets, 1000),
-        requests: (Array.isArray(p.requests) ? p.requests : []).slice(0, 50)
-          .map(r => ({ term: String(r && typeof r === 'object' ? r.term : r).slice(0, 60) })).filter(r => /^[a-z' -]{1,60}$/i.test(r.term)),
-      } : null;
-      await env.SUBS.put(`pickstate:${b.client}`, JSON.stringify({ received: new Date().toISOString(), region: b.region === 'uk' ? 'uk' : 'us', history, profile }));
-      return json(env, { ok: true });
-    }
-    // ---- Sync: lightweight cloud state so multiple devices share one experience ----
-    // POST /sync/link  { client }         -> returns { syncId } (creates or retrieves the sync code for this client)
-    // POST /sync/push  { syncId, state }  -> uploads the full app state
-    // GET  /sync/pull?id=XXXXXX           -> downloads the latest state
-    // POST /sync/join  { syncId, client } -> links another device to the same syncId
-    if (req.method === 'GET' && pathname === '/sync/pull') {
-      const id = new URL(req.url).searchParams.get('id');
-      if (!id || !/^[A-Z0-9]{6}$/.test(id)) return json(env, { error: 'bad sync id' }, 400);
-      const state = await env.SUBS.get(`sync:${id}`, 'json');
-      if (!state) return json(env, { error: 'not found' }, 404);
-      return json(env, { ok: true, state });
-    }
-    if (pathname === '/sync/link') {
-      const { client } = body || {};
-      if (!/^[a-z0-9]{8,40}$/.test(String(client))) return json(env, { error: 'bad client' }, 400);
-      // Check if this client already has a sync id
-      let syncId = await env.SUBS.get(`syncmap:${client}`);
-      if (syncId) return json(env, { ok: true, syncId });
-      // Generate a new 6-char code
-      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I to avoid confusion
-      for (let attempt = 0; attempt < 10; attempt++) {
-        syncId = '';
-        const bytes = crypto.getRandomValues(new Uint8Array(6));
-        for (let i = 0; i < 6; i++) syncId += chars[bytes[i] % chars.length];
-        if (!(await env.SUBS.get(`sync:${syncId}`))) break; // unique
-      }
-      await env.SUBS.put(`syncmap:${client}`, syncId);
-      await env.SUBS.put(`sync:${syncId}`, JSON.stringify({ updated: new Date().toISOString() }));
-      return json(env, { ok: true, syncId, created: true });
-    }
-    if (pathname === '/sync/join') {
-      const { syncId, client } = body || {};
-      if (!/^[A-Z0-9]{6}$/.test(String(syncId))) return json(env, { error: 'bad sync id' }, 400);
-      if (!/^[a-z0-9]{8,40}$/.test(String(client))) return json(env, { error: 'bad client' }, 400);
-      const existing = await env.SUBS.get(`sync:${syncId}`);
-      if (!existing) return json(env, { error: 'sync id not found' }, 404);
-      await env.SUBS.put(`syncmap:${client}`, syncId);
-      return json(env, { ok: true, syncId });
-    }
-    if (pathname === '/sync/push') {
-      const { syncId, state } = body || {};
-      if (!/^[A-Z0-9]{6}$/.test(String(syncId))) return json(env, { error: 'bad sync id' }, 400);
-      if (!state || typeof state !== 'object') return json(env, { error: 'bad state' }, 400);
-      // Size guard: max ~256 KB
-      const blob = JSON.stringify({ ...state, updated: new Date().toISOString() });
-      if (blob.length > 262144) return json(env, { error: 'state too large' }, 400);
-      await env.SUBS.put(`sync:${syncId}`, blob);
-      return json(env, { ok: true, updated: new Date().toISOString() });
-    }
     if (pathname === '/rate') {
       const { client, id, rating } = body || {};
       if (!/^[a-z0-9]{8,40}$/.test(String(client)) || !/^[a-z0-9-]{1,60}$/.test(String(id))) return json(env, { error: 'bad request' }, 400);

@@ -343,20 +343,7 @@
     });
   }
 
-  // Everything pickFor reads, sent to the alert service (POST /pickstate) so the Aptly Home Screen widget can run this
-  // same pickFor, with the same seed and the same inputs, and so show the same word as this phone.
-  function pickState(client, profile, history, settings) {
-    var p = profile;
-    return {
-      client: client, region: settings && settings.region === 'uk' ? 'uk' : 'us',
-      history: (history || []).map(function (h) { return { date: h.date, id: h.id }; }),
-      profile: p ? { at: p.at, theta: p.theta, edge: p.edge, shift: p.shift, used: p.used || [], skipped: p.skipped || [],
-        targets: p.targets || [], requests: p.requests || [] } : null,
-    };
-  }
-
   var api = {
-    pickState: pickState,
     riyadhDate: riyadhDate, addDays: addDays, dayNumber: dayNumber, entryForDay: entryForDay,
     BANDS: BANDS, MIN_BAND: MIN_BAND, TEST: TEST, cefr: cefr, cefrX: cefrX, wordLevel: wordLevel, dailyLevels: dailyLevels, stockFor: stockFor, bandFz: bandFz, perMillion: perMillion,
     testStart: testStart, testBand: testBand, testNextCard: testNextCard, testAnswer: testAnswer, testUndo: testUndo,
