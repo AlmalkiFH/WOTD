@@ -226,10 +226,12 @@ mark { background: none; color: inherit; font-style: italic; font-weight: 600; }
 .lvl-code { margin: 0; font-weight: 600; font-size: 34px; line-height: 1.1; color: var(--red); font-variant-numeric: lining-nums; }
 .lvl-desc { margin: 2px 0 0 !important; color: var(--ink-2); }
 .scale { margin: 14px 0 4px; }
-.scale .cells { position: relative; display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
-.scale .cell { position: relative; overflow: hidden; height: 14px; border-radius: 3px; background: var(--faint); border: 1px solid var(--rule); }
+.scale .cells { position: relative; display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; padding: 5px 0; }
+.scale .cell-wrap { position: relative; display: block; }
+.scale .cell { position: relative; display: block; overflow: hidden; height: 14px; border-radius: 3px; background: var(--faint); border: 1px solid var(--rule); box-sizing: border-box; }
 .scale .cell i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--red); }
-.scale .marker { position: absolute; top: -7px; width: 2px; height: 28px; background: var(--ink); transform: translateX(-1px); border-radius: 1px; }
+.scale .cell-wrap.now .cell { border-color: var(--ink); }
+.scale .marker { position: absolute; top: -4px; bottom: -4px; width: 3px; background: var(--ink); transform: translateX(-50%); border-radius: 2px; }
 .scale .labels { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin: 7px 0 0; font: 500 11px/1.2 var(--sans); letter-spacing: .04em; color: var(--muted); text-align: center; }
 .scale-note { margin: 10px 0 0; font-size: 18px; }
 

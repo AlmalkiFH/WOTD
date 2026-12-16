@@ -267,14 +267,21 @@
   function scaleHTML(prof) {
     var c = levelOf(prof); if (!c) return '';
     var x = Math.min(c.x, 7), txt = P.windowText(prof), daily = P.dailyLevels(prof, DATA.scale), cells = '';
-    CELLS.forEach(function (n, i) { cells += '<span class="cell"><i style="width:' + Math.round(Math.max(0, Math.min(1, x - i)) * 100) + '%"></i></span>'; });
+    // the marker sits inside the cell you are working through (not on the shared scale, which the gaps between cells
+    // would throw off), at how far through that level you are
+    var now = Math.min(CELLS.length - 1, Math.floor(x));
+    CELLS.forEach(function (n, i) {
+      var f = Math.max(0, Math.min(1, x - i));
+      cells += '<span class="cell-wrap' + (i === now ? ' now' : '') + '"><span class="cell"><i style="width:' + Math.round(f * 100) + '%"></i></span>'
+        + (i === now ? '<span class="marker" style="left:clamp(3px, ' + (f * 100).toFixed(1) + '%, calc(100% - 3px))"></span>' : '') + '</span>';
+    });
     // the word list is written for advanced learners; say so if your level is well below where it starts
     var easiest = Math.min.apply(null, DATA.entries.map(P.coord).filter(function (v) { return v != null; }));
     var below = P.deliveryPoint(prof) < easiest - 0.75;
     return '<div class="lvl"><p class="lvl-code">' + esc(c.code) + '</p><p class="lvl-desc">' + esc(c.desc)
       + (towards(c) ? ' &middot; ' + esc(towards(c)) : '') + '</p></div>'
       + '<div class="scale" role="img" aria-label="Your level: ' + esc(levelText(c)) + '.">'
-      + '<div class="cells">' + cells + '<span class="marker" style="left:' + (x / 7 * 100).toFixed(1) + '%"></span></div>'
+      + '<div class="cells">' + cells + '</div>'
       + '<div class="labels">' + CELLS.map(function (n) { return '<span>' + n + '</span>'; }).join('') + '</div></div>'
       + '<p class="scale-note">Daily words: ' + (daily.indexOf('beyond') >= 0 ? 'rarer than the C2 word lists' : daily + ' level')
       + ', used about ' + txt.from + '&ndash;' + txt.to + ' times per million words of English.</p>'
@@ -1038,7 +1045,7 @@
   });
 
   // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '23 · 15 Dec 2026';
+  var VERSION = '24 · 16 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
