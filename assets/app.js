@@ -357,10 +357,11 @@
     }).then(function () {
       var items = reviewItems(), quiz = quizItems();
       store.set('reviewed', today()); paintDot(); scheduleSync();
-      var h = '<h1 class="page-title">Review</h1><p class="lede">Before you look, say the meaning and one sentence using it, out loud or in your head.</p>';
-      if (!items.length) {
+      var h = '<h1 class="page-title">Review</h1>';
+      if (items.length) h += '<p class="lede">Before you look, say the meaning and one sentence using it, out loud or in your head.</p>';
+      else {
         var next = 4 - S.history.length;
-        h += '<p class="empty">Nothing to review today. Each word comes back here 3, 10 and 30 days after it first appears'
+        h += '<p class="lede">Nothing to review today.</p><p>Each word comes back here 3, 10 and 30 days after it first appears'
           + (next >= 1 ? ', starting ' + (next === 1 ? 'tomorrow' : 'in ' + next + ' days') : '') + '. Saved words come back here too; words you’ve marked “I used it” don’t need to.</p>';
       }
       items.forEach(function (it, i) {
@@ -368,10 +369,10 @@
         h += '<article class="card" data-card="' + i + '"><p class="when">' + it.when + '</p><p class="t">' + esc(e.term) + '</p>'
           + '<p class="prompt">What does it mean, and what does it go with?</p>'
           + '<div class="back-side" hidden><p class="m">' + esc(e.meaning) + '</p>'
-          + (e.pairs ? '<p><em>Goes with:</em> ' + esc(e.pairs.slice(0, 3).join(' · ')) + '</p>' : '')
+          + (e.pairs ? '<p><i class="run-in">Goes with</i> ' + esc(e.pairs.slice(0, 3).join('; ')) + '</p>' : '')
           + (e.speak ? '<p><q>' + markTerm(e.speak, e.term) + '</q></p>' : '') + '</div>'
           + '<div class="acts"><button class="btn primary" type="button" data-reveal="' + i + '">Show</button>'
-          + '<a class="btn" href="#/w/' + e.id + '" data-from="#/review">Full entry</a></div></article>';
+          + '<a class="link" href="#/w/' + e.id + '" data-from="#/review">Full entry</a></div></article>';
       });
       if (quiz.length) {
         h += '<h2 class="sub-title">Fill the gap</h2>';
@@ -389,9 +390,9 @@
     var used = usedIt();
     return '<ul class="list">' + rows.map(function (r) {
       var e = V(r.e);
-      return '<li><a href="#/w/' + e.id + '" data-from="' + r.from + '"><span class="d">' + esc(r.d) + '</span><span class="t">' + esc(e.term) + '</span>'
+      return '<li><a href="#/w/' + e.id + '" data-from="' + r.from + '"><span class="h"><span class="t">' + esc(e.term) + '</span>'
         + (used[e.id] ? '<span class="used-tag">' + ICON.check + 'used</span>' : '')
-        + '<span class="m">' + esc(e.meaning) + '</span></a></li>';
+        + '<span class="d">' + esc(r.d) + '</span></span><span class="m">' + esc(e.meaning) + '</span></a></li>';
     }).join('') + '</ul>';
   }
   // ---------- library (saved + archive in two sub-tabs) ----------
@@ -415,7 +416,7 @@
   function libSavedHTML() {
     var favs = store.get('favs', []).map(byId).filter(Boolean);
     favs.sort(function (a, b) { var ra = lastRec(a.id), rb = lastRec(b.id); return (rb ? rb.date : '') < (ra ? ra.date : '') ? -1 : 1; });
-    if (!favs.length) return '<p class="empty">Tap the star on any word to keep it here. Saved words also come back in Review on quiet days.</p>';
+    if (!favs.length) return '<p class="empty">Tap the star ' + ICON.star + ' beside any word to keep it here. Saved words also come back in Review on quiet days.</p>';
     return '<p class="lede">' + favs.length + (favs.length === 1 ? ' word' : ' words') + ' saved.</p>' + listHTML(favs.map(function (e) {
       var r = lastRec(e.id); return { e: e, d: r ? prettyDate(r.date) : '', from: '#/library' };
     }));
