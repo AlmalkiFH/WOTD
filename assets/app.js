@@ -432,7 +432,7 @@
     return '<p class="lede">' + rows.length + (rows.length === 1 ? ' entry' : ' entries') + ' so far'
       + (nUsed ? ', ' + nUsed + ' put to use' : '') + '.</p>'
       + '<input class="search" type="search" id="q" placeholder="Search words and meanings" autocomplete="off" aria-label="Search the archive">'
-      + '<div id="arch">' + listHTML(rows) + '</div><p class="empty" id="none" hidden>No match.</p>';
+      + '<div id="arch">' + listHTML(rows) + '</div><p class="empty" id="none" hidden>No match among the words you’ve had. You can ask for one in <a href="#/profile">Profile</a>.</p>';
   }
   var archiveRows = [];
   function bindArchiveSearch() {
