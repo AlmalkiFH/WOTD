@@ -193,6 +193,9 @@ main {
 .freq-chip svg { align-self: center; width: 17px; height: 13px; fill: var(--red); }
 .freq-chip svg .off { fill: var(--rule); }
 .region .flag { margin-right: 5px; font-size: 15px; }
+/* the speaker and the chip sit on neighbouring lines: one tap area moves up, the other down, so both stay whole */
+.sound .play::after { transform: translate(-50%, calc(-50% - 6px)); }
+.freq-chip::after { transform: translate(-50%, calc(-50% + 6px)); }
 
 .meaning { font-size: 23px; line-height: 1.36; margin: 16px 0 0; }
 .hook { margin: 10px 0 0; color: var(--ink-2); font-style: italic; line-height: 1.42; }
