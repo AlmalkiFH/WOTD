@@ -100,7 +100,7 @@
     } else return '';
     var name = ['', 'Rare', 'Uncommon', 'Common', 'Everyday'][lv], bars = '';
     for (var i = 1; i <= 4; i++) bars += '<rect x="' + (i * 4.5 - 4.5) + '" y="' + (13 - i * 3) + '" width="3" height="' + (i * 3) + '" rx="1"' + (i <= lv ? '' : ' class="off"') + '/>';
-    return '<button type="button" class="reg freq-chip" data-freq="' + esc(tip) + '" title="' + esc(tip) + '" aria-label="' + esc(name + '. ' + tip) + '">'
+    return '<button type="button" class="freq-chip" data-freq="' + esc(tip) + '" title="' + esc(tip) + '" aria-label="' + esc(name + '. ' + tip) + '">'
       + '<svg viewBox="0 0 17 13" aria-hidden="true">' + bars + '</svg>' + name + '</button>';
   }
   // YouGlish finds the word in real YouTube clips, filtered to American or British speakers
@@ -116,6 +116,7 @@
     share: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M6 12v7h12v-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     skip: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l7 6-7 6zM16 6v12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>',
     video: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 9.5v5l4.5-2.5z" fill="currentColor"/></svg>',
+    arrow: '<svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5.5M11 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     pen: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4.5l4 4L9 19H5v-4zM13.5 6.5l4 4"/></svg>',
     talk: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14A1.5 1.5 0 0 1 20.5 7v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/></svg>',
     target: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1.2" class="fill"/></svg>',
@@ -155,28 +156,32 @@
   }
 
   // ---------- the entry ----------
+  // the line above the headword: what today's entry is, or the way back
+  function kicker(e, opts) {
+    return opts.back ? '<a class="back" href="' + opts.back + '">' + ICON.arrow + 'Back</a>'
+      : '<span>' + (e.kind === 'phrase' ? 'Phrase of the day' : 'Word of the day') + '</span>';
+  }
   function entryHTML(e0, rec, opts) {
     opts = opts || {};
     if (!e0.write) {                       // offline and this word was never opened: the index line is all we have
       var v = V(e0);
-      return (opts.back ? '<a class="back" href="' + opts.back + '">&larr; Back</a>' : '')
-        + '<p class="kicker"><span>' + (opts.label || (v.kind === 'phrase' ? 'Phrase of the day' : 'Word of the day')) + '</span></p>'
-        + '<div class="headword"><h1>' + esc(v.term) + '</h1></div><p class="meaning">' + esc(v.meaning) + '</p>'
-        + '<p class="small muted">The examples and notes load when you’re back online.</p>';
+      return '<article class="entry"><p class="kicker">' + kicker(v, opts) + '</p>'
+        + '<div class="headword"><h1' + (v.term.length > 16 ? ' class="long"' : '') + '>' + esc(v.term) + '</h1></div>'
+        + '<p class="meaning">' + esc(v.meaning) + '</p>'
+        + '<p class="small muted">The examples and notes load when you’re back online.</p></article>';
     }
     var e = V(e0), favs = store.get('favs', []), fav = favs.indexOf(e.id) >= 0;
     var rating = store.get('r:' + e.id, null), used = usedIt()[e.id];
-    var h = '';
-    if (opts.back) h += '<a class="back" href="' + opts.back + '">&larr; Back</a>';
-    h += '<p class="kicker"><span>' + (opts.label || (e.kind === 'phrase' ? 'Phrase of the day' : 'Word of the day')) + '</span>'
-      + (rec ? '<span class="day">' + (rec.no ? 'No. ' + esc(rec.no) : '') + (opts.isToday ? '' : ' &middot; ' + esc(prettyDate(rec.date))) + '</span>' : '') + '</p>';
-    h += '<div class="headword"><h1' + (e.term.length > 16 ? ' class="long"' : '') + '>' + esc(e.term) + '</h1>'
+    var h = '<article class="entry"><p class="kicker">' + kicker(e, opts)
+      + (rec ? '<span class="day">' + (rec.no ? 'No. ' + esc(rec.no) : '') + (opts.isToday ? '' : (rec.no ? ', ' : '') + esc(prettyDate(rec.date))) + '</span>' : '') + '</p>';
+    h += '<div class="headword"><h1' + (e.term.length > 16 ? ' class="long"' : '') + '>' + esc(e.term).replace(/-/g, '-&#8288;') + '</h1>'
       + '<button class="star" type="button" data-fav="' + e.id + '" aria-pressed="' + fav + '" aria-label="Save to favourites">' + ICON.star + '</button></div>';
-    h += '<div class="sound">' + playBtn(e.term, 'Hear ' + e.term) + '<span class="ipa">' + esc(e.ipa) + '</span>'
-      + (e.respell ? '<span class="respell" title="Say it like this; the capitals are stressed">' + esc(e.respell) + '</span>' : '')
-      + '<span class="pos">' + esc(e.pos) + '</span><span class="reg">' + esc(e.register) + '</span>' + freqFlair(e)
-      + (e.region && e.region !== 'both' ? '<span class="reg region">' + (e.region === 'uk' ? FLAG.uk + ' British' : FLAG.us + ' American') + '</span>' : '') + '</div>';
+    h += '<p class="sound"><span class="ipa">' + esc(e.ipa) + '</span>'
+      + (e.respell ? ' <span class="respell" title="Say it like this; the capitals are stressed">' + esc(e.respell) + '</span>' : '')
+      + playBtn(e.term, 'Hear ' + e.term) + '</p>';
     if (e.say_note) h += '<p class="say-note">' + esc(e.say_note) + '</p>';
+    h += '<div class="gram"><span><i class="pos">' + esc(e.pos) + '</i>, <span class="reg">' + esc(e.register) + '</span></span>' + freqFlair(e)
+      + (e.region && e.region !== 'both' ? '<span class="region">' + (e.region === 'uk' ? FLAG.uk + 'British' : FLAG.us + 'American') + '</span>' : '') + '</div>';
     h += '<p class="meaning">' + esc(e.meaning) + '</p>';
     if (e.hook) h += '<p class="hook">' + esc(e.hook) + '</p>';
     h += '<section class="sec"><h2>' + ICON.pen + 'In writing</h2><p class="ex"><q>' + markTerm(e.write, e.term) + '</q></p></section>';
@@ -187,7 +192,7 @@
     h += relatedHTML(e);
     if (e.etymology) h += '<section class="sec origin"><h2>Where it comes from</h2><p>' + esc(e.etymology) + '</p>'
       + (e.mnemonic ? '<p class="mnemonic"><span>Remember it</span>' + esc(e.mnemonic) + '</p>' : '') + '</section>';
-    h += '<section class="today-box"><h2 class="kicker"><span>' + ICON.target + 'Use it today</span></h2><p>' + esc(e.today) + '</p>'
+    h += '<section class="today-box"><h2>' + ICON.target + 'Use it today</h2><p>' + esc(e.today) + '</p>'
       + '<button class="used-btn' + (used ? ' on' : '') + '" type="button" data-used="' + e.id + '" aria-pressed="' + !!used + '">' + ICON.check
       + '<span>' + (used ? 'Used it ' + esc(prettyDate(used)) : 'I used it') + '</span></button></section>';
     h += '<section class="sec"><h2>This one was</h2><div class="rate" role="group" aria-label="Rate this entry">'
@@ -197,7 +202,7 @@
     h += '<div class="entry-acts"><button class="btn" type="button" data-share="' + e.id + '">' + ICON.share + 'Share</button>'
       + (S.profile ? '<button class="btn" type="button" data-skip="' + e.id + '"' + (opts.isToday ? ' data-today="1"' : '') + '>' + ICON.skip + 'Skip this word</button>' : '') + '</div>';
     if (!S.profile) h += '<p class="small muted nudge-test">Words are in default order. <a href="#/level">Take the 20-swipe test</a> to match them to your level.</p>';
-    return h;
+    return h + '</article>';
   }
 
   // related words, grouped by kind; a word that is also in Aptly links to its entry
@@ -210,10 +215,10 @@
     groups.forEach(function (g) {
       var ws = rel.filter(function (r) { return r.rel === g[0]; });
       if (!ws.length) return;
-      h += '<li><span class="rel-kind">' + g[1] + '</span>' + ws.map(function (r) {
+      h += '<li><span class="rel-kind">' + g[1] + '</span> <span>' + ws.map(function (r) {
         var id = byTerm[String(r.w).toLowerCase()];
-        return id && id !== e.id ? '<a href="#/w/' + encodeURIComponent(id) + '">' + esc(r.w) + '</a>' : '<span>' + esc(r.w) + '</span>';
-      }).join(', ') + '</li>';
+        return id && id !== e.id ? '<a href="#/w/' + encodeURIComponent(id) + '">' + esc(r.w) + '</a>' : esc(r.w);
+      }).join(', ') + '</span></li>';
     });
     return '<section class="sec related"><h2>Related</h2><ul>' + h + '</ul></section>';
   }
@@ -259,12 +264,12 @@
     var easiest = Math.min.apply(null, DATA.entries.map(P.coord).filter(function (v) { return v != null; }));
     var below = P.deliveryPoint(prof) < easiest - 0.75;
     return '<div class="lvl"><p class="lvl-code">' + esc(c.code) + '</p><p class="lvl-desc">' + esc(c.desc)
-      + (towards(c) ? ' &middot; ' + esc(towards(c)) : '') + '</p></div>'
+      + (!towards(c) ? '' : c.pct < 0.05 ? '. Next: ' + esc(c.next) : ', ' + esc(towards(c))) + '</p></div>'
       + '<div class="scale" role="img" aria-label="Your level: ' + esc(levelText(c)) + '.">'
       + '<div class="cells">' + cells + '</div>'
       + '<div class="labels">' + CELLS.map(function (n) { return '<span>' + n + '</span>'; }).join('') + '</div></div>'
       + '<p class="scale-note">Daily words: ' + (daily.indexOf('beyond') >= 0 ? 'rarer than the C2 word lists' : daily + ' level')
-      + ', used about ' + txt.from + '&ndash;' + txt.to + ' times per million words of English.</p>'
+      + ', used about ' + txt.from + '&ndash;&#8288;' + txt.to + ' times per million words of English.</p>'
       + (below ? '<p class="small">Aptly’s word list starts at about ' + P.wordLevel(easiest, DATA.scale) + ', so for now your words will be harder than this.</p>' : '');
   }
   var FLAG = { us: '<span class="flag" aria-hidden="true">🇺🇸</span>', uk: '<span class="flag" aria-hidden="true">🇬🇧</span>' };
@@ -282,7 +287,7 @@
     var visit = routeSeq;
     return ensureToday().then(function (rec) {
       var id = (byId(rec.id) || P.entryForDay(DATA, rec.day)).id;
-      return need([id]).then(function () { if (visit !== routeSeq) return; view.innerHTML = '<div id="alert-here">' + alertLine() + '</div>' + entryHTML(F(id), rec, { isToday: true }); cardSoon(id); });
+      return need([id]).then(function () { if (visit !== routeSeq) return; view.innerHTML = entryHTML(F(id), rec, { isToday: true }) + '<div id="alert-here">' + alertLine() + '</div>'; cardSoon(id); });
     });
   }
   function vWord(id) {
@@ -375,13 +380,14 @@
       store.set('reviewed', today()); paintDot(); scheduleSync();
       var h = '<h1 class="page-title">Review</h1>';
       h += items.length ? '<p class="lede">Before you look, say the meaning and one sentence using it, out loud or in your head.</p>'
-        : '<p class="empty">Nothing to review today. A word first comes back here 3 days after its day, then 10 and 30 days later for as long as you know it. Saved words fill the quiet days; words you’ve marked “I used it” don’t need to.</p>';
+        : '<p class="lede">Nothing to review today.</p><p>A word first comes back here 3 days after its day, then 10 and 30 days later for as long as you know it. Saved words fill the quiet days; words you’ve marked “I used it” don’t need to.</p>'
+        + '<ol class="steps" aria-hidden="true"><li>3 days</li><li>10 days</li><li>30 days</li></ol>';
       items.forEach(function (it) {
         var e = V(F(it.id)), full = '<a class="btn" href="#/w/' + e.id + '">Full entry</a>';
         h += '<article class="card" data-card="' + e.id + '"><p class="when">' + it.when + '</p><p class="t">' + esc(e.term) + '</p>'
           + '<p class="prompt"' + (it.done ? ' hidden' : '') + '>What does it mean, and what does it go with?</p>'
           + '<div class="back-side"' + (it.done ? '' : ' hidden') + '><p class="m">' + esc(e.meaning) + '</p>'
-          + (e.pairs ? '<p><em>Goes with:</em> ' + esc(e.pairs.slice(0, 3).join(' · ')) + '</p>' : '')
+          + (e.pairs ? '<p><i class="run-in">Goes with</i> ' + esc(e.pairs.slice(0, 3).join('; ')) + '</p>' : '')
           + (e.speak ? '<p><q>' + markTerm(e.speak, e.term) + '</q></p>' : '') + '</div>'
           + (it.done ? recallNote(it.done, e.id) : '<div class="acts"><button class="btn primary" type="button" data-reveal="' + e.id + '">Show</button>' + full + '</div>') + '</article>';
       });
@@ -402,7 +408,7 @@
     var id = card.dataset.card, acts = card.querySelector('.acts');
     card.querySelector('.back-side').hidden = false; card.querySelector('.prompt').hidden = true;
     acts.className = 'acts recall'; acts.setAttribute('role', 'group'); acts.setAttribute('aria-label', 'Did you know it?');
-    acts.innerHTML = '<button class="btn" type="button" data-recall="0">Not yet</button><button class="btn primary" type="button" data-recall="1">Knew it</button><a class="btn" href="#/w/' + id + '">Full entry</a>';
+    acts.innerHTML = '<button class="btn" type="button" data-recall="0">Not yet</button><button class="btn" type="button" data-recall="1">Knew it</button><a class="btn" href="#/w/' + id + '">Full entry</a>';
   }
   function recall(card, ok) {
     card.querySelector('.acts').outerHTML = recallNote(setReview(card.dataset.card, ok), card.dataset.card);
@@ -412,9 +418,9 @@
     var used = usedIt();
     return '<ul class="list">' + rows.map(function (r) {
       var e = V(r.e);
-      return '<li><a href="#/w/' + e.id + '"><span class="d">' + esc(r.d) + '</span><span class="t">' + esc(e.term) + '</span>'
+      return '<li><a href="#/w/' + e.id + '"><span class="h"><span class="t">' + esc(e.term) + '</span>'
         + (used[e.id] ? '<span class="used-tag">' + ICON.check + 'used</span>' : '')
-        + '<span class="m">' + esc(e.meaning) + '</span></a></li>';
+        + '<span class="d">' + esc(r.d) + '</span></span><span class="m">' + esc(e.meaning) + '</span></a></li>';
     }).join('') + '</ul>';
   }
   // ---------- library (saved + archive in two sub-tabs) ----------
@@ -441,7 +447,7 @@
   function libSavedHTML() {
     var favs = store.get('favs', []).map(byId).filter(Boolean);
     favs.sort(function (a, b) { var ra = lastRec(a.id), rb = lastRec(b.id); return (rb ? rb.date : '') < (ra ? ra.date : '') ? -1 : 1; });
-    if (!favs.length) return '<p class="empty">Tap the star on any word to keep it here. Saved words also come back in Review on quiet days.</p>';
+    if (!favs.length) return '<p class="empty">Tap the star ' + ICON.star + ' beside any word to keep it here. Saved words also come back in Review on quiet days.</p>';
     return '<p class="lede">' + favs.length + (favs.length === 1 ? ' word' : ' words') + ' saved.</p>' + listHTML(favs.map(function (e) {
       var r = lastRec(e.id); return { e: e, d: r ? prettyDate(r.date) : '' };
     }));
@@ -457,7 +463,7 @@
     return '<p class="lede">' + rows.length + (rows.length === 1 ? ' entry' : ' entries') + ' so far'
       + (nUsed ? ', ' + nUsed + ' put to use' : '') + '.</p>'
       + '<input class="search" type="search" id="q" placeholder="Search words and meanings" autocomplete="off" aria-label="Search the archive">'
-      + '<div id="arch">' + listHTML(rows) + '</div><p class="empty" id="none" hidden>No match.</p>';
+      + '<div id="arch">' + listHTML(rows) + '</div><p class="empty" id="none" hidden>No match among the words you’ve had. You can ask for one in <a href="#/profile">Profile</a>.</p>';
   }
   var archiveRows = [];
   function bindArchiveSearch() {
@@ -495,46 +501,46 @@
     }).join('') + '</ul>';
   }
   function codeForm() {
-    return '<form id="code-import" class="addw"><input type="text" id="code-import-in" maxlength="40" placeholder="e.g. R369 3VWV" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase;letter-spacing:1px;text-align:center" aria-label="Profile code from another device"><button class="btn primary" type="submit">Use</button></form>';
+    return '<form id="code-import" class="addw"><input type="text" id="code-import-in" maxlength="40" placeholder="e.g. R369 3VWV" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Profile code from another device"><button class="btn" type="submit">Use code</button></form>';
   }
   function vProfile() {
-    var p = S.profile, h = '<h1 class="page-title">Profile</h1>';
-    h += '<section class="set"><h2>Your English</h2>' + regionSwitch()
-      + '<p class="small">Sets spelling, pronunciation, voice and example sentences, and leaves out phrases only used in the other variety.</p></section>';
+    var p = S.profile, nSeen = S.history.length, nUsed = Object.keys(usedIt()).length, nFav = store.get('favs', []).length, nLearned = P.reviewQueue(S.history, reviews(), today(), {}).learned;
+    var h = '<h1 class="page-title">Profile</h1><p class="lede">' + nSeen + (nSeen === 1 ? ' word' : ' words') + ' so far, '
+      + nUsed + ' used in real life, ' + (nLearned ? nLearned + ' learned, ' : '') + nFav + ' saved.</p>';
     h += '<section class="set"><h2>Your level</h2>';
     if (p) {
       h += scaleHTML(p);
       var ready = P.stockFor(p, DATA, S.history, R());
-      h += '<p class="small">' + (ready >= 14 ? 'About ' + Math.floor(ready / 7) + ' weeks' : ready + (ready === 1 ? ' day' : ' days'))
-        + ' of words ready at your level. New ones are added regularly, for every level.</p>';
-      h += '<p class="small">CEFR is the scale TOEFL and IELTS scores map to, from A1 (beginner) to C2. You reach a level when you recognise about 80% of its words; the last cell is the native-speaker range.</p>';
-      h += '<p class="small">Set on ' + esc(prettyDate(p.at.slice(0, 10))) + (p.seeded ? ' from a seed code' : ' from 20 swipes')
-        + (p.ratings ? '; tuned by ' + p.ratings + (p.ratings === 1 ? ' rating' : ' ratings') : '') + '. Each “too easy”, “just right” or “too obscure” moves it a little, less as it settles.</p>';
-      h += wordList('Know it, don’t use it:', p.targetWords);
-      h += '<p><a class="btn primary" href="#/level">Redo the 20 swipes</a></p>';
+      h += '<p class="small">' + (ready >= 14 ? 'About ' + Math.floor(ready / 7) + ' weeks of words are' : !ready ? 'No words are' : ready === 1 ? 'One day of words is' : ready + ' days of words are')
+        + ' ready at your level' + (ready ? '' : ' yet') + '. New ones are added regularly, for every level.</p>';
+      h += '<details class="more"><summary>How the level works</summary><p class="small">CEFR is the scale TOEFL and IELTS scores map to, from A1 (beginner) to C2. You reach a level when you recognise about 80% of its words; the last cell is the native-speaker range.</p>';
+      h += '<p class="small">Yours was set on ' + esc(prettyDate(p.at.slice(0, 10))) + (p.seeded ? ' from a seed code' : ' from 20 swipes')
+        + (p.ratings ? ' and tuned by ' + p.ratings + (p.ratings === 1 ? ' rating' : ' ratings') : '') + '. Each “too easy”, “just right” or “too obscure” moves it a little, less as it settles.</p>';
+      h += wordList('Words you know but don’t use', p.targetWords) + '</details>';
+      h += '<p class="acts"><a class="btn" href="#/level">Redo the 20 swipes</a></p>';
     } else {
-      h += '<p>You haven’t taken the level test yet, so daily words follow the default order.</p><p><a class="btn primary" href="#/level">Take the 20-swipe test</a></p>';
+      h += '<p>You haven’t taken the level test yet, so daily words follow the default order.</p><p class="acts"><a class="btn primary" href="#/level">Take the 20-swipe test</a></p>';
     }
     h += '</section>';
-    h += '<section class="set"><h2>Add a word</h2><p class="small">Met a word you want to own? Add it. If it’s already in Aptly it becomes your next word; if not, it is written up with the next new words.</p>'
-      + '<form class="addw" id="addw"><input type="text" id="addw-in" maxlength="40" placeholder="e.g. perfunctory" autocomplete="off" autocapitalize="none" aria-label="Word or phrase to add"><button class="btn primary" type="submit">Add</button></form>'
+    h += '<section class="set"><h2>Add a word</h2><p class="small">Met a word you want to own? If it’s already in Aptly, it becomes your next word; if not, it is written up with the next new words.</p>'
+      + '<form class="addw" id="addw"><input type="text" id="addw-in" maxlength="40" placeholder="e.g. perfunctory" autocomplete="off" autocapitalize="none" aria-label="Word or phrase to add"><button class="btn" type="submit">Add</button></form>'
       + requestsHTML() + '</section>';
-    var nSeen = S.history.length, nUsed = Object.keys(usedIt()).length, nFav = store.get('favs', []).length, nLearned = P.reviewQueue(S.history, reviews(), today(), {}).learned;
-    h += '<section class="set"><h2>So far</h2><p class="stats"><span><b>' + nSeen + '</b> ' + (nSeen === 1 ? 'word' : 'words') + '</span><span><b>' + nUsed + '</b> used in real life</span>' + (nLearned ? '<span><b>' + nLearned + '</b> learned</span>' : '') + '<span><b>' + nFav + '</b> saved</span></p></section>';
+    h += '<section class="set"><h2>Your English</h2>' + regionSwitch()
+      + '<p class="small">Sets spelling, pronunciation, voice and example sentences, and leaves out phrases only used in the other variety.</p></section>';
     h += '<section class="set"><h2>Daily alert</h2><p class="small">' + alertTime() + ', every day. Turn it on or off with the bell at the top.</p></section>';
     // one profile, one code: restores the profile on another device and keeps them in step; the widget follows it
-    h += '<section class="set"><h2>Your profile</h2>';
-    if (S.code) h += '<p class="small">Profile code:</p><p class="sync-code" id="profile-code">' + esc(X.showCode(S.code)) + '</p>'
+    h += '<section class="set"><h2>' + (S.code ? 'Your profile code' : 'Your profile') + '</h2>';
+    if (S.code) h += '<div class="code-row"><p class="sync-code" id="profile-code">' + esc(X.showCode(S.code)) + '</p>'
+      + '<button class="btn" type="button" data-copycode="1">Copy code</button></div>'
       + '<p class="small muted" id="sync-status">' + esc(syncedText()) + '</p>'
-      + '<p class="acts"><button class="btn" type="button" data-copycode="1">Copy code</button><button class="link danger" type="button" data-delprofile="ask">Delete from the service</button></p>'
+      + '<p class="small">Enter it on another device and both stay in step: level, words, reviews, favourites, ratings, “used it” marks, requests and skips. The Home Screen widget follows it too. On iPhone, Safari and the Home Screen app keep separate data, so enter it in both.</p>'
+      + '<p class="small">Your profile is kept at Aptly’s alert service under this code, with no name attached. Its level and requested words also guide which new words are written.</p>'
+      + '<p class="acts"><button class="link danger" type="button" data-delprofile="ask">Delete from the service</button></p>'
       + '<div class="confirm" id="del-confirm" role="group" aria-label="Delete this profile?" hidden><p class="small">Deletes this profile from Aptly’s service, for every device that uses its code. Your words and level stay on this device, and no longer sync.</p>'
-      + '<button class="btn danger" type="button" data-delprofile="yes">Delete</button><button class="btn" type="button" data-delprofile="no">Keep it</button></div>'
-      + '<p class="small">Your level, words, reviews, favourites, ratings, “used it” marks, requests and skips are kept in this profile. Enter its code on another device and both stay in step; the Home Screen widget follows it too.</p>';
-    else h += '<p class="small">Your profile is only on this device. Turn on sync to get a code that restores it on another device and keeps them in step.</p><p class="acts"><button class="btn" type="button" data-synccode="1">Turn on sync</button></p>';
-    h += '<p class="small" style="margin-top:16px">Have a code from another device? (An old 5-character seed code works here too.)</p>' + codeForm() + '</section>';
-    h += '<section class="set"><h2>On iPhone</h2><p class="small">Safari and the Home Screen app keep separate data. Enter your profile code in both and they share one profile.</p></section>';
-    if (S.code) h += '<p class="small muted">Your profile is kept at Aptly’s alert service under its code, with no name attached, so it can follow you between devices. Its level and requested words also guide which new words are written.</p>';
-    h += '<details class="credits small muted"><summary>Version ' + VERSION + ' &middot; Sources and licences</summary>'
+      + '<button class="btn danger" type="button" data-delprofile="yes">Delete</button><button class="btn" type="button" data-delprofile="no">Keep it</button></div>';
+    else h += '<p class="small">Your profile is only on this device. Turn on sync to get a code that restores it on another device and keeps them in step. On iPhone, Safari and the Home Screen app keep separate data.</p><p class="acts"><button class="btn" type="button" data-synccode="1">Turn on sync</button></p>';
+    h += '<p class="ask">Have a code from another device?</p>' + codeForm() + '<p class="small muted">An old 5-character seed code works here too.</p></section>';
+    h += '<details class="more colophon"><summary>Version ' + VERSION + ' &middot; Sources and licences</summary>'
       + '<p>Aptly is free. Its words are written in-house; facts and scores come from these open sources:</p><ul>' + CREDITS.map(function (c) { return '<li>' + c + '</li>'; }).join('') + '</ul></details>';
     view.innerHTML = h;
   }
@@ -547,15 +553,15 @@
       + '<p class="kicker"><span>' + (redo ? 'Redo your level' : 'Welcome to Aptly') + '</span></p>'
       + '<h1 class="page-title">Find your level</h1>'
       + '<p class="lede">20 words, one at a time, with no meanings. Say how well you know each one. The cards adapt as you go, so most of them land near your edge: the words worth learning next.</p>'
-      + '<p class="small"><b>Your English:</b></p>' + regionSwitch()
       + '<ul class="legend">'
-      + '<li><span class="k k-use">&rarr;</span><span><b>Swipe right</b> if you use it.</span></li>'
-      + '<li><span class="k k-know">&uarr;</span><span><b>Swipe up</b> if you know it but don’t use it.</span></li>'
-      + '<li><span class="k k-unk">&larr;</span><span><b>Swipe left</b> if you don’t know it.</span></li></ul>'
+      + '<li><span class="k k-use">' + ICON.arrow + '</span><span><b>Swipe right</b> if you use it.</span></li>'
+      + '<li><span class="k k-know">' + ICON.arrow + '</span><span><b>Swipe up</b> if you know it but don’t use it.</span></li>'
+      + '<li><span class="k k-unk">' + ICON.arrow + '</span><span><b>Swipe left</b> if you don’t know it.</span></li></ul>'
       + '<p class="small">Two of the 20 are made-up words, as in real vocabulary tests. Claiming to know one lowers your level a little, to allow for guessing.</p>'
+      + '<div class="field"><span>Your English</span>' + regionSwitch() + '</div>'
       + '<p class="acts"><button class="btn primary" type="button" data-test="start">Start</button>'
       + (redo ? '<a class="btn" href="#/profile">Cancel</a>' : '<button class="btn" type="button" data-test="skip">Not now</button>') + '</p>'
-      + (redo ? '' : '<p class="small" style="margin-top:22px"><b>Already use Aptly on another device?</b> Enter your profile code instead of taking the test.</p>' + codeForm())
+      + (redo ? '' : '<div class="sec"><h2>Already use Aptly on another device?</h2><p class="small">Enter your profile code instead of taking the test.</p>' + codeForm() + '</div>')
       + '</div>';
   }
   function vLevelDeck() {
@@ -565,9 +571,9 @@
       + '<div class="progress"><span id="deck-bar"></span></div>'
       + '<div class="stage" id="stage"></div>'
       + '<div class="deck-btns">'
-      + '<button type="button" class="dbtn unk" data-ans="unknown"><span>&larr;</span>Don’t know</button>'
-      + '<button type="button" class="dbtn know" data-ans="know"><span>&uarr;</span>Know it</button>'
-      + '<button type="button" class="dbtn use" data-ans="use"><span>&rarr;</span>Use it</button></div></div>';
+      + '<button type="button" class="dbtn unk" data-ans="unknown"><span>' + ICON.arrow + '</span>Don’t know</button>'
+      + '<button type="button" class="dbtn know" data-ans="know"><span>' + ICON.arrow + '</span>Know it</button>'
+      + '<button type="button" class="dbtn use" data-ans="use"><span>' + ICON.arrow + '</span>Use it</button></div></div>';
     nextCard();
   }
   function cardWord(c) {   // British spelling on the card when set to British English
@@ -585,8 +591,8 @@
     document.getElementById('undo').disabled = !T.st.trials.length;
     document.getElementById('stage').innerHTML = '<div class="swipe-card" id="card" tabindex="0" aria-label="' + esc(w) + '">'
       + '<span class="stamp s-use">Use it</span><span class="stamp s-unk">Don’t know</span><span class="stamp s-know">Know it</span>'
-      + '<p class="sw-word' + (w.length > 12 ? ' long' : '') + '">' + esc(w) + '</p>'
-      + (n === 1 ? '<p class="sw-hint">&larr; don’t know &nbsp;&middot;&nbsp; &uarr; know it &nbsp;&middot;&nbsp; use it &rarr;</p>' : '') + '</div>';
+      + '<h1 class="sw-word' + (w.length > 12 ? ' long' : '') + '">' + esc(w) + '</h1>'
+      + (n === 1 ? '<p class="sw-hint">Swipe the card, or use the buttons</p>' : '') + '</div>';
     T.busy = false;
     attachSwipe(document.getElementById('card'));
   }
@@ -633,12 +639,12 @@
     P.kvSet('profile', prof).then(reload).then(function () {
       scheduleSync();
       var fk = prof.fakes, claimed = prof.fakesClaimed;
-      var h = '<p class="kicker"><span>Your level</span></p><h1 class="page-title">Done</h1>' + scaleHTML(prof);
+      var h = '<h1 class="page-title">Your level</h1>' + scaleHTML(prof);
       h += '<p class="small">' + (hadToday ? 'Today’s word stays as it is; your new level starts tomorrow.' : 'Your first word at this level is ready now.')
         + ' From here, every rating you give fine-tunes it.</p>';
       h += '<p class="small">Made-up words: <i>' + fk.map(function (f) { return esc(f.w); }).join('</i> and <i>') + '</i>. '
         + (claimed ? 'You marked ' + (claimed === 1 ? 'one' : 'both') + ' as known, so your level was lowered ' + (claimed === 1 ? 'a little' : 'a bit more') + ' to allow for guessing.' : 'You spotted both.') + '</p>';
-      h += wordList('Know it, don’t use it (these come first):', prof.targetWords) + wordList('Don’t know:', prof.unknownWords) + wordList('Use it already (skipped):', prof.usedWords);
+      h += wordList('Know it, don’t use it (these come first)', prof.targetWords) + wordList('Don’t know', prof.unknownWords) + wordList('Use it already (skipped)', prof.usedWords);
       h += '<p class="acts"><a class="btn primary" href="#/today">See today’s word</a><a class="btn" href="#/profile">Profile</a></p>';
       view.innerHTML = h; window.scrollTo(0, 0);
     });
@@ -969,47 +975,60 @@
     var key = id + '|' + R();
     if (CARDS[key] || !document.createElement('canvas').toBlob) return Promise.resolve(CARDS[key] || null);
     var e = V(F(id)); if (!e.write) return Promise.resolve(null);
-    var serif = '"EB Garamond", Georgia, serif';
-    return (document.fonts ? Promise.all(['600 120px', 'italic 44px', '44px'].map(function (f) { return document.fonts.load(f + ' "EB Garamond"'); })).catch(function () {}) : Promise.resolve())
+    var serif = '"EB Garamond", "EB Garamond Greek", Georgia, serif';
+    // the IPA comes from font files of its own, each asked for by name (Safari loads only the first match of a list)
+    return (document.fonts ? Promise.all([['600 40px "EB Garamond"', 'a'], ['italic 40px "EB Garamond"', 'a'], ['40px "EB Garamond"', 'a'], ['40px "EB Garamond"', e.ipa], ['40px "EB Garamond Greek"', e.ipa]]
+      .map(function (f) { return document.fonts.load(f[0], f[1]); })).catch(function () {}) : Promise.resolve())
       .then(function () {
-        var W = 1080, H = 1350, M = 96, c = document.createElement('canvas'); c.width = W; c.height = H;
-        var x = c.getContext('2d'), y = 0;
+        var W = 1080, H = 1350, M = 90, IN = W - 2 * M, INK = '#1E1A14', INK2 = '#4A4235', MUTED = '#675D4B', RED = '#8E2B1F', RULE = '#D8CEB6';
+        var c = document.createElement('canvas'); c.width = W; c.height = H;
+        var x = c.getContext('2d'); x.textBaseline = 'alphabetic';
+        function font(f) { x.font = f + 'px ' + serif; }
         x.fillStyle = '#F6F1E4'; x.fillRect(0, 0, W, H);
-        x.fillStyle = '#8E2B1F'; x.fillRect(0, 0, W, 14);
-        x.textBaseline = 'alphabetic';
-        x.font = '600 30px -apple-system, "Segoe UI", Roboto, Arial, sans-serif'; x.fillStyle = '#8E2B1F';
-        x.fillText((e.kind === 'phrase' ? 'PHRASE OF THE DAY' : 'WORD OF THE DAY').split('').join(String.fromCharCode(8202)), M, 150);
-        // the word block is laid out once to measure it, then drawn centred between the label and the footer
-        function block(draw, y) {
-          function put(t, px, py) { if (draw) x.fillText(t, px, py); }
-          var size = 130; x.font = '600 ' + size + 'px ' + serif;
-          while (x.measureText(e.term).width > W - 2 * M && size > 60) { size -= 6; x.font = '600 ' + size + 'px ' + serif; }
-          x.fillStyle = '#1E1A14'; y += size;
-          wrap(x, e.term, W - 2 * M).forEach(function (l, i) { if (i) y += size * 1.05; put(l, M, y); }); y += 70;
-          x.font = '40px ' + serif; x.fillStyle = '#786E5B';
-          put([e.ipa, e.pos].filter(Boolean).join('   ·   '), M, y); y += 50;
-          x.fillStyle = '#D8CEB6'; if (draw) x.fillRect(M, y, W - 2 * M, 2); y += 90;
-          x.font = '50px ' + serif; x.fillStyle = '#1E1A14';
-          wrap(x, e.meaning, W - 2 * M).slice(0, 5).forEach(function (l) { put(l, M, y); y += 66; });
-          y += 50;
-          x.font = 'italic 44px ' + serif;
-          var ex = wrap(x, '“' + e.write + '”', W - 2 * M - 34).slice(0, 6);
-          x.fillStyle = '#8E2B1F'; if (draw) x.fillRect(M, y - 44, 6, ex.length * 60 - 8); x.fillStyle = '#4A4235';
-          ex.forEach(function (l) { put(l, M + 34, y); y += 60; });
-          if (e.pairs && e.pairs.length) {
-            y += 40; x.font = '600 26px -apple-system, "Segoe UI", Roboto, Arial, sans-serif'; x.fillStyle = '#8E2B1F';
-            put('GOES WITH', M, y); y += 52; x.font = '40px ' + serif; x.fillStyle = '#4A4235';
-            wrap(x, e.pairs.slice(0, 3).join('  ·  '), W - 2 * M).slice(0, 2).forEach(function (l) { put(l, M, y); y += 54; });
+        x.fillStyle = RED; x.fillRect(0, 0, W, 14);
+        font('500 42'); x.fillText(e.kind === 'phrase' ? 'Phrase of the day' : 'Word of the day', M, 138);
+        // the entry, set once to measure it and once to draw it; k: how many of its collocations are shown
+        function block(draw, y, k) {
+          function put(t, px, col) { if (draw) { x.fillStyle = col; x.fillText(t, px, y); } }
+          // the headword: as large as it goes on one line; a phrase that would get small there takes two even lines
+          var size = 176, most = 1, lines, bw = IN;
+          for (;; size -= 4) {
+            font('600 ' + size); lines = wrap(x, e.term, IN);
+            if (size <= 80 || (lines.length <= most && lines.every(function (l) { return x.measureText(l).width <= IN; }))) break;
+            if (most === 1 && size <= 116 && e.term.indexOf(' ') > 0) { most = 2; size = 140; }
+          }
+          while (lines.length > 1 && bw > 300 && wrap(x, e.term, bw - 12).length === lines.length) bw -= 12;
+          y += size * 0.72;
+          wrap(x, e.term, bw).forEach(function (l, i) { if (i) y += size * 1.02; put(l, M, INK); });
+          y += size * 0.25 + 62;
+          font('44'); put(e.ipa, M, INK2); var w = x.measureText(e.ipa).width;
+          font('italic 44'); put(e.pos, M + w + 26, MUTED);
+          y += 40; if (draw) { x.fillStyle = RULE; x.fillRect(M, y, IN, 2); }
+          y += 8; font('54'); wrap(x, e.meaning, IN).slice(0, 5).forEach(function (l) { y += 70; put(l, M, INK); });
+          // the example, with the word itself in bold italic as in the app
+          var s = e.write, m = P.findTerm(s, e.term) || { i: s.length, n: 0 }, sp = /\s$/.test(s.slice(0, m.i)) ? ' ' : '', px = M;
+          y += 96;
+          [['“' + s.slice(0, m.i).replace(/\s+$/, ''), '46', INK2], [sp + s.substr(m.i, m.n), 'italic 600 46', INK], [s.slice(m.i + m.n) + '”', '46', INK2]].forEach(function (run) {
+            font(run[1]);
+            run[0].split(/(?=\s)/).forEach(function (t) {
+              if (px > M && /^\s/.test(t) && px + x.measureText(t).width > W - M) { px = M; y += 61; t = t.slice(1); }
+              put(t, px, run[2]); px += x.measureText(t).width;
+            });
+          });
+          if (k) {
+            y += 88; font('600 38'); put('Goes with', M, MUTED); y += 4;
+            font('44'); e.pairs.slice(0, k).forEach(function (p) { y += 57; put(p, M, INK2); });
           }
           return y;
         }
-        var top = 190, bottom = H - 170, h = block(false, 0);
-        block(true, top + Math.max(0, (bottom - top - h) / 2));
-        x.font = '600 44px ' + serif; x.fillStyle = '#1E1A14'; x.fillText('Aptly', M, H - 90);
-        var aw = x.measureText('Aptly').width; x.fillStyle = '#8E2B1F'; x.fillText('.', M + aw, H - 90); x.fillStyle = '#1E1A14';
-        x.font = '30px -apple-system, "Segoe UI", Roboto, Arial, sans-serif'; x.fillStyle = '#786E5B';
-        var site = location.host + location.pathname.replace(/index\.html$/, '').replace(/\/$/, '');
-        x.textAlign = 'right'; x.fillText(site, W - M, H - 92); x.textAlign = 'left';
+        var top = 196, bottom = H - 206, k = Math.min(3, (e.pairs || []).length);      // drop a collocation rather than cut one short
+        while (k && top + block(false, 0, k) > bottom) k--;
+        block(true, top + Math.max(0, (bottom - top - block(false, 0, k)) * 0.36), k);
+        x.fillStyle = RULE; x.fillRect(M, H - 152, IN, 2);
+        font('600 50'); x.fillStyle = INK; x.fillText('Aptly', M, H - 80);
+        var aw = x.measureText('Aptly').width; x.fillStyle = RED; x.fillText('.', M + aw, H - 80);
+        font('38'); x.fillStyle = MUTED; x.textAlign = 'right';
+        x.fillText(location.host + location.pathname.replace(/index\.html$/, '').replace(/\/$/, ''), W - M, H - 80);
         return new Promise(function (ok) { c.toBlob(ok, 'image/png'); });
       }).then(function (blob) {
         if (!blob) return null;
