@@ -1,8 +1,9 @@
 """The app in a real browser, against the real alert service code: python3 tools/tests/app_test.py [name ...]
-Needs Node and Playwright with Chromium (pip install playwright && playwright install chromium). Nothing here touches
-the live service: the site and the service both run on this machine, and any other address is blocked.
+Needs Node and Playwright with Chromium (pip install playwright && playwright install chromium); BROWSER=webkit runs it
+in Safari's engine, BROWSER=firefox in Firefox. Nothing here touches the live service: the site and the service both run
+on this machine, and any other address is blocked.
 Each test is one thing that has gone wrong, or that people rely on."""
-import atexit, http.server, json, subprocess, sys, threading, time, urllib.parse, urllib.request
+import atexit, http.server, json, os, subprocess, sys, threading, time, urllib.parse, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -83,9 +84,12 @@ class Phone:
         self.ctx.route(lambda u: not u.startswith("http://127.0.0.1"), lambda r: r.abort())
         self.errors = []
         self.page = self.ctx.new_page()
-        self.page.on("pageerror", lambda e: self.errors.append(str(e)))
+        # Safari's engine also reports a request that a reload cut off, as "... due to access control checks."
+        self.page.on("pageerror", lambda e: None if "due to access control checks" in str(e) else self.errors.append(str(e)))
         if push:
             self.ctx.add_init_script(PUSH)
+        elif sw:                       # Playwright's Safari engine has no push service, and freezes when asked for a subscription
+            self.ctx.add_init_script("if (window.PushManager) PushManager.prototype.getSubscription = async () => null")
 
     def go(self, hash_, wait=".page-title, .headword"):
         self.page.goto(BASE + "#/" + hash_)
@@ -261,6 +265,30 @@ def asking_for_words(b):
     p.close()
 
 
+def small_things(b):
+    p = Phone(b); p.go("today"); word = p.text("h1"); p.go("review")
+    assert word in p.text("#coming") and "in 3 days" in p.text("#coming"), "from the first day, Review shows what is coming"
+    p.go("w/a-tall-order"); assert "a tall order" not in [x.strip() for x in p.page.locator(".pairs li").all_inner_texts()], "a phrase is not its own collocation"
+    p.reader(12); p.go("today"); p.page.click("[data-skip]"); assert p.page.get_attribute("[data-skip]", "aria-expanded") == "true"
+    p.page.keyboard.press("Escape"); assert p.page.locator(".skip-menu").count() == 0 and p.page.evaluate("document.activeElement.dataset.skip"), "Escape closes the menu"
+    p.page.click("[data-skip]"); p.page.click("h1"); assert p.page.locator(".skip-menu").count() == 0
+    p.go("review"); q = p.page.locator(".quiz").first; gone = q.locator(".gap").get_attribute("data-gone"); q.locator("[data-ok='1']").click()
+    full = p.page.evaluate("id => fetch('entries/' + id + '.json').then(r => r.json())", q.get_attribute("data-q"))
+    typed = lambda t: t.replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
+    assert q.locator(".gap").inner_text() == gone and typed(q.locator(".qs").inner_text()) in (full["write"], full["speak"]), "the sentence is whole again"
+    assert p.page.evaluate("document.activeElement.className") == "recall-note"
+    # an iPhone types a curly apostrophe, and the page prints one
+    p.page.evaluate("WOTD.historyAdd({date: '2026-12-01', id: 'hedge-ones-bets', no: 1, day: 1, theta: 3.6, region: 'us'})"); p.page.reload(); p.go("library/archive")
+    for typed_as in ("one\u2019s bets", "one's bets"):
+        p.page.fill("#q", typed_as); assert p.page.locator("#arch li:visible .t").all_inner_texts() == ["hedge one\u2019s bets"], typed_as
+    assert "'" not in p.text("#arch")
+    # another device changes something while a note is open on this one
+    p.synced(); other = Phone(b); join(other, p.kv("code")); p.go("profile"); p.page.click("details.more summary")
+    other.go("w/candid"); other.page.click(".star"); other.synced(); p.back_from_background(); p.page.wait_for_timeout(1200)
+    assert "1 saved" in p.text(".lede") and p.page.evaluate("document.querySelector('details.more').open"), "the page is up to date and the note still open"
+    other.close(); p.close()
+
+
 def daily_alert(b):
     p = Phone(b, sw=True, push=True); p.reader(3, settle=False); p.go("today"); p.page.wait_for_selector(".alert-line")
     p.page.click("[data-bell]"); p.page.wait_for_selector("#bell.on"); assert p.page.locator(".alert-line").count() == 0
@@ -312,13 +340,13 @@ def every_page_is_accessible(b):
 
 
 TESTS = [first_visit_and_level_test, odd_addresses, back_goes_where_you_came_from, a_slow_page_does_not_cover_the_next, returning_keeps_your_place, review_remembers_answers,
-         ratings_and_skips_reach_other_devices, lost_or_old_copy_at_the_service, deleting_the_profile, codes, asking_for_words, daily_alert,
+         ratings_and_skips_reach_other_devices, lost_or_old_copy_at_the_service, deleting_the_profile, codes, asking_for_words, small_things, daily_alert,
          offline_and_weak_signal, database_connection_lost, every_page_is_accessible]
 
 if __name__ == "__main__":
     want = sys.argv[1:]; failed = []
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
+        browser = getattr(pw, os.environ.get("BROWSER", "chromium")).launch()
         for t in TESTS:
             if want and t.__name__ not in want:
                 continue

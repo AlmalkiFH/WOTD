@@ -7,7 +7,7 @@
   'use strict';
   var P = window.WOTD;
   var view = document.getElementById('view');
-  var DATA = null, CAL = null, PUSH = null;
+  var DATA = null, CAL = null, PUSH = null, PUSHFAIL = false;       // PUSH: the alert service's address and key
   var S = { profile: null, history: [], settings: { region: 'us' }, code: null };   // mirror of IndexedDB; code: the profile code
 
   // ---------- small storage (prefixed; private browsing can throw) ----------
@@ -79,9 +79,16 @@
 
   // ---------- helpers ----------
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  // the entries are typed with straight quotes; the page sets them as print does (one character for one, so places in
+  // the text stay the same). Codes, links and comparisons use the text as typed.
+  function curl(s) {
+    return String(s).replace(/(^|[\s(\[\u2018\u2014])"/g, '$1\u201c').replace(/"/g, '\u201d')
+      .replace(/(^|[\s(\[\u201c\u2014])'(?!\d0s|(?:em|til|tis|twas|cause)\b)/gi, '$1\u2018').replace(/'/g, '\u2019');
+  }
+  function tx(s) { return esc(curl(s)); }
   function markTerm(sentence, term) {
-    var m = P.findTerm(sentence, term);
-    return m ? esc(sentence.slice(0, m.i)) + '<mark>' + esc(sentence.substr(m.i, m.n)) + '</mark>' + esc(sentence.slice(m.i + m.n)) : esc(sentence);
+    var m = P.findTerm(sentence, term), c = curl(sentence);
+    return m ? esc(c.slice(0, m.i)) + '<mark>' + esc(c.substr(m.i, m.n)) + '</mark>' + esc(c.slice(m.i + m.n)) : esc(c);
   }
   function perMillionText(fz) {
     var pm = P.perMillion(fz);
@@ -155,6 +162,9 @@
     return '<button class="play" type="button" data-say="' + esc(text) + '" aria-label="' + esc(label) + '">' + ICON.play + '</button>';
   }
 
+  // what the word goes with; many phrases also list themselves, which says nothing
+  function goesWith(e) { return (e.pairs || []).filter(function (p) { return p.toLowerCase() !== e.term.toLowerCase(); }); }
+
   // ---------- the entry ----------
   // the line above the headword: what today's entry is, or the way back
   function kicker(e, opts) {
@@ -166,33 +176,33 @@
     if (!e0.write) {                       // offline and this word was never opened: the index line is all we have
       var v = V(e0);
       return '<article class="entry"><p class="kicker">' + kicker(v, opts) + '</p>'
-        + '<div class="headword"><h1' + (v.term.length > 16 ? ' class="long"' : '') + '>' + esc(v.term) + '</h1></div>'
-        + '<p class="meaning">' + esc(v.meaning) + '</p>'
+        + '<div class="headword"><h1' + (v.term.length > 16 ? ' class="long"' : '') + '>' + tx(v.term) + '</h1></div>'
+        + '<p class="meaning">' + tx(v.meaning) + '</p>'
         + '<p class="small muted">The examples and notes load when you’re back online.</p></article>';
     }
     var e = V(e0), favs = store.get('favs', []), fav = favs.indexOf(e.id) >= 0;
     var rating = store.get('r:' + e.id, null), used = usedIt()[e.id];
     var h = '<article class="entry"><p class="kicker">' + kicker(e, opts)
       + (rec ? '<span class="day">' + (rec.no ? 'No. ' + esc(rec.no) : '') + (opts.isToday ? '' : (rec.no ? ', ' : '') + esc(prettyDate(rec.date))) + '</span>' : '') + '</p>';
-    h += '<div class="headword"><h1' + (e.term.length > 16 ? ' class="long"' : '') + '>' + esc(e.term).replace(/-/g, '-&#8288;') + '</h1>'
+    h += '<div class="headword"><h1' + (e.term.length > 16 ? ' class="long"' : '') + '>' + tx(e.term).replace(/-/g, '-&#8288;') + '</h1>'
       + '<button class="star" type="button" data-fav="' + e.id + '" aria-pressed="' + fav + '" aria-label="Save to favourites">' + ICON.star + '</button></div>';
     h += '<p class="sound"><span class="ipa">' + esc(e.ipa) + '</span>'
       + (e.respell ? ' <span class="respell" title="Say it like this; the capitals are stressed">' + esc(e.respell) + '</span>' : '')
       + playBtn(e.term, 'Hear ' + e.term) + '</p>';
-    if (e.say_note) h += '<p class="say-note">' + esc(e.say_note) + '</p>';
+    if (e.say_note) h += '<p class="say-note">' + tx(e.say_note) + '</p>';
     h += '<div class="gram"><span><i class="pos">' + esc(e.pos) + '</i>, <span class="reg">' + esc(e.register) + '</span></span>' + freqFlair(e)
       + (e.region && e.region !== 'both' ? '<span class="region">' + (e.region === 'uk' ? FLAG.uk + 'British' : FLAG.us + 'American') + '</span>' : '') + '</div>';
-    h += '<p class="meaning">' + esc(e.meaning) + '</p>';
-    if (e.hook) h += '<p class="hook">' + esc(e.hook) + '</p>';
+    h += '<p class="meaning">' + tx(e.meaning) + '</p>';
+    if (e.hook) h += '<p class="hook">' + tx(e.hook) + '</p>';
     h += '<section class="sec"><h2>' + ICON.pen + 'In writing</h2><p class="ex"><q>' + markTerm(e.write, e.term) + '</q></p></section>';
     h += '<section class="sec"><h2>' + ICON.talk + 'In speech</h2><p class="ex"><q>' + markTerm(e.speak, e.term) + '</q>' + playBtn(e.speak, 'Hear the sentence') + '</p>'
       + '<p class="wild"><a href="' + youglish(e.term) + '" target="_blank" rel="noopener">' + ICON.video + 'Hear it in real videos (' + (R() === 'uk' ? 'British' : 'American') + ' speakers)</a></p></section>';
-    h += '<section class="sec"><h2>Goes with</h2><ul class="pairs">' + e.pairs.map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ul></section>';
-    h += '<section class="sec confuse"><h2>Not to be confused with <span class="vs">' + esc(e.confuse.with) + '</span></h2><p>' + esc(e.confuse.note) + '</p></section>';
+    if (goesWith(e).length) h += '<section class="sec"><h2>Goes with</h2><ul class="pairs">' + goesWith(e).map(function (p) { return '<li>' + tx(p) + '</li>'; }).join('') + '</ul></section>';
+    h += '<section class="sec confuse"><h2>Not to be confused with <span class="vs">' + tx(e.confuse.with) + '</span></h2><p>' + tx(e.confuse.note) + '</p></section>';
     h += relatedHTML(e);
-    if (e.etymology) h += '<section class="sec origin"><h2>Where it comes from</h2><p>' + esc(e.etymology) + '</p>'
-      + (e.mnemonic ? '<p class="mnemonic"><span>Remember it</span>' + esc(e.mnemonic) + '</p>' : '') + '</section>';
-    h += '<section class="today-box"><h2>' + ICON.target + 'Use it today</h2><p>' + esc(e.today) + '</p>'
+    if (e.etymology) h += '<section class="sec origin"><h2>Where it comes from</h2><p>' + tx(e.etymology) + '</p>'
+      + (e.mnemonic ? '<p class="mnemonic"><span>Remember it</span>' + tx(e.mnemonic) + '</p>' : '') + '</section>';
+    h += '<section class="today-box"><h2>' + ICON.target + 'Use it today</h2><p>' + tx(e.today) + '</p>'
       + '<button class="used-btn' + (used ? ' on' : '') + '" type="button" data-used="' + e.id + '" aria-pressed="' + !!used + '">' + ICON.check
       + '<span>' + (used ? 'Used it ' + esc(prettyDate(used)) : 'I used it') + '</span></button></section>';
     h += '<section class="sec"><h2>This one was</h2><div class="rate" role="group" aria-label="Rate this entry">'
@@ -200,7 +210,7 @@
         return '<button type="button" data-rate="' + r[0] + '" data-id="' + e.id + '" aria-pressed="' + (rating === r[0]) + '">' + r[1] + '</button>';
       }).join('') + '</div><p class="small muted rate-note">Each rating fine-tunes the level your words are chosen from.</p></section>';
     h += '<div class="entry-acts"><button class="btn" type="button" data-share="' + e.id + '">' + ICON.share + 'Share</button>'
-      + (S.profile ? '<button class="btn" type="button" data-skip="' + e.id + '"' + (opts.isToday ? ' data-today="1"' : '') + '>' + ICON.skip + 'Skip this word</button>' : '') + '</div>';
+      + (S.profile ? '<button class="btn" type="button" data-skip="' + e.id + '"' + (opts.isToday ? ' data-today="1"' : '') + ' aria-expanded="false">' + ICON.skip + 'Skip this word</button>' : '') + '</div>';
     if (!S.profile) h += '<p class="small muted nudge-test">Words are in default order. <a href="#/level">Take the 20-swipe test</a> to match them to your level.</p>';
     return h + '</article>';
   }
@@ -217,7 +227,7 @@
       if (!ws.length) return;
       h += '<li><span class="rel-kind">' + g[1] + '</span> <span>' + ws.map(function (r) {
         var id = byTerm[String(r.w).toLowerCase()];
-        return id && id !== e.id ? '<a href="#/w/' + encodeURIComponent(id) + '">' + esc(r.w) + '</a>' : esc(r.w);
+        return id && id !== e.id ? '<a href="#/w/' + encodeURIComponent(id) + '">' + tx(r.w) + '</a>' : tx(r.w);
       }).join(', ') + '</span></li>';
     });
     return '<section class="sec related"><h2>Related</h2><ul>' + h + '</ul></section>';
@@ -345,10 +355,13 @@
     var t = today(), day = reviewDay(), rev = reviews(), shown = {}, q = P.reviewQueue(S.history, rev, t, leaveOut());
     day.cards.concat(day.ask).forEach(function (id) { if (!(rev[id] && rev[id].on === t)) shown[id] = 1; });       // still on this page, not answered yet
     var rows = q.due.filter(function (x) { return !shown[x.id]; }).map(function (x) { return { id: x.id, due: P.addDays(t, 1) }; })
-      .concat(q.coming.filter(function (x) { return !shown[x.id]; })).filter(function (x) { return byId(x.id); }).slice(0, 4);
+      .concat(q.coming.filter(function (x) { return !shown[x.id]; }));
+    var now = histOn(t);                       // today's word, unless it has come back from long ago with a schedule of its own
+    if (now && !rev[now.id] && !usedIt()[now.id]) rows.push({ id: now.id, due: P.addDays(t, P.WAITS[0]) });
+    rows = rows.filter(function (x) { return byId(x.id); }).sort(function (a, b) { return a.due < b.due ? -1 : a.due > b.due ? 1 : 0; }).slice(0, 4);
     if (!rows.length) return '';
     return '<h2 class="sub-title">Coming up</h2><ul class="upnext">' + rows.map(function (x) {
-      return '<li><a href="#/w/' + x.id + '"><span class="t">' + esc(V(byId(x.id)).term) + '</span><span class="d">' + inDays(x.due) + '</span></a></li>';
+      return '<li><a href="#/w/' + x.id + '"><span class="t">' + tx(V(byId(x.id)).term) + '</span><span class="d">' + inDays(x.due) + '</span></a></li>';
     }).join('') + '</ul>';
   }
   // Fill-the-gap questions: the day's words (never the ones on its cards, which give them away), each in its own sentence
@@ -358,7 +371,8 @@
     var t = today(), uniq = [], seen = {};
     S.history.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).forEach(function (h) { if (h.date < t && byId(h.id) && !seen[h.id]) { seen[h.id] = 1; uniq.push(V(byId(h.id))); } });
     if (uniq.length < 3) return [];
-    return reviewDay().ask.map(function (id) {
+    var out = leaveOut();
+    return reviewDay().ask.filter(function (id) { return !out[id]; }).map(function (id) {
       var e = byId(id) && V(F(id)), rnd = P.rng('quiz|' + t + '|' + id);        // the same question all day
       function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(rnd() * (i + 1)), x = a[i]; a[i] = a[j]; a[j] = x; } return a; }
       var ex = e && e.write && e.speak ? shuffle([e.write, e.speak]).map(function (s) { return { s: s, at: P.findTerm(s, e.term) }; }).filter(function (x) { return x.at; })[0] : null;
@@ -367,7 +381,8 @@
       function far(x) { return x.kind !== e.kind ? 2 : x.pos !== e.pos ? 1 : 0; }           // an adjective among adjectives
       var others = shuffle(uniq.filter(function (x) { return x.id !== e.id && same.indexOf(x.term.toLowerCase()) < 0; }))
         .sort(function (a, b) { return far(a) - far(b); }).slice(0, 2).map(function (x) { return x.term; });
-      return others.length ? { id: id, before: ex.s.slice(0, ex.at.i), after: ex.s.slice(ex.at.i + ex.at.n), answer: e.term, opts: shuffle([e.term].concat(others)) } : null;
+      var c = curl(ex.s);
+      return others.length ? { id: id, before: c.slice(0, ex.at.i), after: c.slice(ex.at.i + ex.at.n), gone: c.substr(ex.at.i, ex.at.n), answer: e.term, opts: shuffle([e.term].concat(others)) } : null;
     }).filter(Boolean);
   }
   function vReview() {
@@ -384,18 +399,18 @@
         + '<ol class="steps" aria-hidden="true"><li>3 days</li><li>10 days</li><li>30 days</li></ol>';
       items.forEach(function (it) {
         var e = V(F(it.id)), full = '<a class="btn" href="#/w/' + e.id + '">Full entry</a>';
-        h += '<article class="card" data-card="' + e.id + '"><p class="when">' + it.when + '</p><p class="t">' + esc(e.term) + '</p>'
+        h += '<article class="card" data-card="' + e.id + '"><p class="when">' + it.when + '</p><p class="t">' + tx(e.term) + '</p>'
           + '<p class="prompt"' + (it.done ? ' hidden' : '') + '>What does it mean, and what does it go with?</p>'
-          + '<div class="back-side"' + (it.done ? '' : ' hidden') + '><p class="m">' + esc(e.meaning) + '</p>'
-          + (e.pairs ? '<p><i class="run-in">Goes with</i> ' + esc(e.pairs.slice(0, 3).join('; ')) + '</p>' : '')
+          + '<div class="back-side"' + (it.done ? '' : ' hidden') + '><p class="m">' + tx(e.meaning) + '</p>'
+          + (goesWith(e).length ? '<p><i class="run-in">Goes with</i> ' + tx(goesWith(e).slice(0, 3).join('; ')) + '</p>' : '')
           + (e.speak ? '<p><q>' + markTerm(e.speak, e.term) + '</q></p>' : '') + '</div>'
           + (it.done ? recallNote(it.done, e.id) : '<div class="acts"><button class="btn primary" type="button" data-reveal="' + e.id + '">Show</button>' + full + '</div>') + '</article>';
       });
       if (quiz.length) {
         h += '<h2 class="sub-title">Fill the gap</h2>';
         quiz.forEach(function (q) {
-          h += '<article class="card quiz" data-q="' + q.id + '"><p class="qs">' + esc(q.before) + '<span class="gap">_____</span>' + esc(q.after) + '</p><div class="qopts">'
-            + q.opts.map(function (o) { return '<button type="button" class="qopt" data-qa="' + esc(o) + '" data-ok="' + (o === q.answer ? 1 : 0) + '">' + esc(o) + '</button>'; }).join('')
+          h += '<article class="card quiz" data-q="' + q.id + '"><p class="qs">' + esc(q.before) + '<span class="gap" data-gone="' + esc(q.gone) + '">_____</span>' + esc(q.after) + '</p><div class="qopts">'
+            + q.opts.map(function (o) { return '<button type="button" class="qopt" data-qa="' + esc(o) + '" data-ok="' + (o === q.answer ? 1 : 0) + '">' + tx(o) + '</button>'; }).join('')
             + '</div></article>';
         });
       }
@@ -409,18 +424,21 @@
     card.querySelector('.back-side').hidden = false; card.querySelector('.prompt').hidden = true;
     acts.className = 'acts recall'; acts.setAttribute('role', 'group'); acts.setAttribute('aria-label', 'Did you know it?');
     acts.innerHTML = '<button class="btn" type="button" data-recall="0">Not yet</button><button class="btn" type="button" data-recall="1">Knew it</button><a class="btn" href="#/w/' + id + '">Full entry</a>';
+    acts.tabIndex = -1; acts.focus({ preventScroll: true });                   // the pressed button is gone: stay in the card
   }
   function recall(card, ok) {
     card.querySelector('.acts').outerHTML = recallNote(setReview(card.dataset.card, ok), card.dataset.card);
+    focusNote(card);
   }
+  function focusNote(card) { var n = card.querySelector('.recall-note'); if (n) { n.tabIndex = -1; n.focus({ preventScroll: true }); } }
   function listHTML(rows) {
     if (!rows.length) return '';
     var used = usedIt();
     return '<ul class="list">' + rows.map(function (r) {
       var e = V(r.e);
-      return '<li><a href="#/w/' + e.id + '"><span class="h"><span class="t">' + esc(e.term) + '</span>'
+      return '<li><a href="#/w/' + e.id + '"><span class="h"><span class="t">' + tx(e.term) + '</span>'
         + (used[e.id] ? '<span class="used-tag">' + ICON.check + 'used</span>' : '')
-        + '<span class="d">' + esc(r.d) + '</span></span><span class="m">' + esc(e.meaning) + '</span></a></li>';
+        + '<span class="d">' + esc(r.d) + '</span></span><span class="m">' + tx(e.meaning) + '</span></a></li>';
     }).join('') + '</ul>';
   }
   // ---------- library (saved + archive in two sub-tabs) ----------
@@ -470,7 +488,7 @@
     var q = document.getElementById('q'); if (!q) return;
     function filter() {
       libQuery = q.value;
-      var s = q.value.trim().toLowerCase(), shown = 0;
+      var s = q.value.trim().toLowerCase().replace(/[\u2018\u2019]/g, "'"), shown = 0;
       [].forEach.call(document.querySelectorAll('#arch li'), function (li, i) {
         var e = V(F(archiveRows[i].e.id)), ok = !s || (e.term + ' ' + e.meaning + ' ' + (e.pairs || []).join(' ')).toLowerCase().indexOf(s) >= 0;
         li.hidden = !ok; if (ok) shown++;
@@ -482,7 +500,7 @@
   }
   function wordList(label, ws) {
     if (!ws || !ws.length) return '';
-    return '<p class="wl"><span class="wl-h">' + label + '</span> ' + ws.map(esc).join(', ') + '</p>';
+    return '<p class="wl"><span class="wl-h">' + label + '</span> ' + ws.map(tx).join(', ') + '</p>';
   }
   function requests() { return (S.profile ? S.profile.requests : store.get('requests', [])) || []; }
   function saveRequests(list) {
@@ -497,7 +515,7 @@
     return '<ul class="reqs">' + reqs.map(function (r) {
       var e = P.findEntry(DATA, r.term), st = !e ? 'waiting to be written' : seen[e.id] ? 'done' : skipped[e.id] ? 'skipped' : !S.profile ? 'ready: take the level test first' : next ? 'ready' : 'ready: it comes next';
       if (st.indexOf('ready') === 0) next = true;
-      return '<li><span class="t">' + esc(r.term) + '</span><span class="st">' + st + '</span><button class="link" type="button" data-unreq="' + esc(r.term) + '" aria-label="Remove ' + esc(r.term) + '">Remove</button></li>';
+      return '<li><span class="t">' + tx(r.term) + '</span><span class="st">' + st + '</span><button class="link" type="button" data-unreq="' + esc(r.term) + '" aria-label="Remove ' + esc(r.term) + '">Remove</button></li>';
     }).join('') + '</ul>';
   }
   function codeForm() {
@@ -527,7 +545,7 @@
       + requestsHTML() + '</section>';
     h += '<section class="set"><h2>Your English</h2>' + regionSwitch()
       + '<p class="small">Sets spelling, pronunciation, voice and example sentences, and leaves out phrases only used in the other variety.</p></section>';
-    h += '<section class="set"><h2>Daily alert</h2><p class="small">' + alertTime() + ', every day. Turn it on or off with the bell at the top.</p></section>';
+    if (alertState() !== 'none') h += '<section class="set"><h2>Daily alert</h2><p class="small">' + alertTime() + ', every day. Turn it on or off with the bell at the top.</p></section>';
     // one profile, one code: restores the profile on another device and keeps them in step; the widget follows it
     h += '<section class="set"><h2>' + (S.code ? 'Your profile code' : 'Your profile') + '</h2>';
     if (S.code) h += '<div class="code-row"><p class="sync-code" id="profile-code">' + esc(X.showCode(S.code)) + '</p>'
@@ -635,9 +653,9 @@
     var prof = P.testResult(T.st), hadToday = !!histOn(today()), old = S.profile;
     if (old) { prof.skipped = old.skipped || []; prof.requests = old.requests || []; }   // keep your skips and requests
     else prof.requests = store.get('requests', []);
-    T = null; document.body.classList.remove('deck-open');
+    T = null; document.body.classList.remove('deck-open'); var visit = routeSeq;
     P.kvSet('profile', prof).then(reload).then(function () {
-      scheduleSync();
+      scheduleSync(); if (visit !== routeSeq) return;
       var fk = prof.fakes, claimed = prof.fakesClaimed;
       var h = '<h1 class="page-title">Your level</h1>' + scaleHTML(prof);
       h += '<p class="small">' + (hadToday ? 'Today’s word stays as it is; your new level starts tomorrow.' : 'Your first word at this level is ready now.')
@@ -724,7 +742,7 @@
   }
   function startSync() {
     store.del('syncOff'); store.set('syncBase', { synced: false, entries: {} });
-    return ensureCode().then(function () { scheduleSync(0, true); route({ keep: true }); });
+    return P.kvSet('code', X.newCode()).then(ensureCode).then(function () { scheduleSync(0, true); route({ keep: true }); });      // the old code was deleted
   }
   function deleteProfile() {
     if (!syncReady()) { toast('The profile service can’t be reached right now. Try again in a moment.'); return Promise.resolve(); }
@@ -788,7 +806,7 @@
   }
   function paintSync() { var el = document.getElementById('sync-status'); if (el) el.textContent = syncedText(); }
   function syncedText() {
-    if (!syncReady()) return 'Not synced: the profile service can’t be reached right now.';
+    if (!PUSH) return PUSHFAIL ? 'Not synced: the profile service can’t be reached right now.' : 'Checking…';
     if (SYNC.error && !SYNC.last) return 'Not synced yet: ' + SYNC.error + '.';
     if (!SYNC.last) return 'Not synced yet.';
     var min = Math.round((Date.now() - SYNC.last) / 60000);
@@ -839,6 +857,7 @@
     var moved = { saved: 'library/saved', archive: 'library/archive', settings: 'profile' }[tab];      // addresses from earlier versions
     if (moved) { remember({ n: here.n, tab: moved.split('/')[0] }, '#/' + moved); shownHash = location.hash; return route(opts); }
     if (synth && !opts.keep) synth.cancel();
+    var open = opts.keep ? [].map.call(view.querySelectorAll('details'), function (x) { return x.open; }) : [];
     if (tab !== 'level') { T = null; document.body.classList.remove('deck-open'); }
     view.classList.toggle('still', !!opts.keep);
     document.title = NAMES[tab] ? NAMES[tab] + ' \u00b7 Aptly' : 'Aptly';
@@ -855,6 +874,7 @@
     });
     Promise.resolve(p).then(function () {
       if (my !== routeSeq) return;
+      [].forEach.call(view.querySelectorAll('details'), function (x, i) { if (open[i]) x.open = true; });
       window.scrollTo(0, y); paintDot();
       if (opts.moved) view.focus({ preventScroll: true });               // so a screen reader starts at the new page
     }).catch(function (err) {
@@ -862,14 +882,13 @@
       if (window.console) console.error(err);
     });
   }
-  // the same page again after something changed underneath it (a new day, another device), but never while you are in
-  // the middle of something: the level test, typing, or a review card you have opened and not answered
-  function rerender() {
-    var a = document.activeElement, page = pageOf();
-    if (T || page === 'level' || (a && a.tagName === 'INPUT' && view.contains(a) && a.value)) return;
-    if (page === 'review' && view.querySelector('[data-recall]')) return;
-    route({ keep: true });
+  // in the middle of something: the level test, typing, or a review card you have opened and not answered
+  function midway() {
+    var a = document.activeElement;
+    return !!T || (a && a.tagName === 'INPUT' && view.contains(a) && !!a.value) || !!view.querySelector('[data-recall]');
   }
+  // the same page again after something changed underneath it (new words, another device)
+  function rerender() { if (!midway() && pageOf() !== 'level') route({ keep: true }); }
   function paintDot() {
     var dot = document.getElementById('review-dot');
     if (dot) dot.hidden = !(DATA && store.get('reviewed', '') !== today() && reviewItems().some(function (it) { return !it.done; }));
@@ -943,7 +962,7 @@
     S.settings.region = r;
     P.kvSet('settings', S.settings).then(function () {
       [].forEach.call(btn.parentNode.children, function (b) { b.setAttribute('aria-pressed', String(b.dataset.region === r)); });
-      scheduleSync();
+      scheduleSync(); topDate();
       if (pageOf() === 'profile') route({ keep: true });
       toast(r === 'uk' ? 'British English: spellings, pronunciation and phrases now follow British usage.' : 'American English: spellings, pronunciation and phrases now follow American usage.');
     });
@@ -993,20 +1012,20 @@
           // the headword: as large as it goes on one line; a phrase that would get small there takes two even lines
           var size = 176, most = 1, lines, bw = IN;
           for (;; size -= 4) {
-            font('600 ' + size); lines = wrap(x, e.term, IN);
+            font('600 ' + size); lines = wrap(x, curl(e.term), IN);
             if (size <= 80 || (lines.length <= most && lines.every(function (l) { return x.measureText(l).width <= IN; }))) break;
             if (most === 1 && size <= 116 && e.term.indexOf(' ') > 0) { most = 2; size = 140; }
           }
-          while (lines.length > 1 && bw > 300 && wrap(x, e.term, bw - 12).length === lines.length) bw -= 12;
+          while (lines.length > 1 && bw > 300 && wrap(x, curl(e.term), bw - 12).length === lines.length) bw -= 12;
           y += size * 0.72;
-          wrap(x, e.term, bw).forEach(function (l, i) { if (i) y += size * 1.02; put(l, M, INK); });
+          wrap(x, curl(e.term), bw).forEach(function (l, i) { if (i) y += size * 1.02; put(l, M, INK); });
           y += size * 0.25 + 62;
           font('44'); put(e.ipa, M, INK2); var w = x.measureText(e.ipa).width;
           font('italic 44'); put(e.pos, M + w + 26, MUTED);
           y += 40; if (draw) { x.fillStyle = RULE; x.fillRect(M, y, IN, 2); }
-          y += 8; font('54'); wrap(x, e.meaning, IN).slice(0, 5).forEach(function (l) { y += 70; put(l, M, INK); });
+          y += 8; font('54'); wrap(x, curl(e.meaning), IN).slice(0, 5).forEach(function (l) { y += 70; put(l, M, INK); });
           // the example, with the word itself in bold italic as in the app
-          var s = e.write, m = P.findTerm(s, e.term) || { i: s.length, n: 0 }, sp = /\s$/.test(s.slice(0, m.i)) ? ' ' : '', px = M;
+          var s = curl(e.write), m = P.findTerm(e.write, e.term) || { i: s.length, n: 0 }, sp = /\s$/.test(s.slice(0, m.i)) ? ' ' : '', px = M;
           y += 96;
           [['“' + s.slice(0, m.i).replace(/\s+$/, ''), '46', INK2], [sp + s.substr(m.i, m.n), 'italic 600 46', INK], [s.slice(m.i + m.n) + '”', '46', INK2]].forEach(function (run) {
             font(run[1]);
@@ -1017,11 +1036,11 @@
           });
           if (k) {
             y += 88; font('600 38'); put('Goes with', M, MUTED); y += 4;
-            font('44'); e.pairs.slice(0, k).forEach(function (p) { y += 57; put(p, M, INK2); });
+            font('44'); goesWith(e).slice(0, k).forEach(function (p) { y += 57; put(curl(p), M, INK2); });
           }
           return y;
         }
-        var top = 196, bottom = H - 206, k = Math.min(3, (e.pairs || []).length);      // drop a collocation rather than cut one short
+        var top = 196, bottom = H - 206, k = Math.min(3, goesWith(e).length);      // drop a collocation rather than cut one short
         while (k && top + block(false, 0, k) > bottom) k--;
         block(true, top + Math.max(0, (bottom - top - block(false, 0, k)) * 0.36), k);
         x.fillStyle = RULE; x.fillRect(M, H - 152, IN, 2);
@@ -1034,9 +1053,9 @@
         if (!blob) return null;
         CARDS[key] = new File([blob], e.term.replace(/[^a-z0-9]+/gi, '-').toLowerCase() + '-aptly.png', { type: 'image/png' });
         return CARDS[key];
-      }).catch(function () { return null; });
+      }).catch(function (err) { if (window.console) console.error(err); return null; });       // Share then sends the text
   }
-  function shareText(e) { return e.term + ' — ' + e.meaning + (e.speak ? '\n“' + e.speak + '”' : ''); }
+  function shareText(e) { return curl(e.term + ' — ' + e.meaning) + (e.speak ? '\n“' + curl(e.speak) + '”' : ''); }
   function share(id) {
     var e = V(F(id)), file = CARDS[id + '|' + R()];
     if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -1055,15 +1074,22 @@
     if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { toast('Copied, ready to paste.'); }).catch(function () { toast(text); });
     else toast(text);
   }
-  function skipMenu(id, isToday, btn) {
-    var box = btn.parentNode.querySelector('.skip-menu');
-    if (box) { box.remove(); return; }
-    box = document.createElement('div'); box.className = 'skip-menu';
-    box.innerHTML = '<p class="small">Why skip it? It won’t come again either way.</p>'
-      + '<button class="btn" type="button" data-skipwhy="know" data-skipid="' + id + '"' + (isToday ? ' data-skiptoday="1"' : '') + '>I already use it</button>'
-      + '<button class="btn" type="button" data-skipwhy="useless" data-skipid="' + id + '"' + (isToday ? ' data-skiptoday="1"' : '') + '>Not useful to me</button>';
-    btn.parentNode.appendChild(box);
+  function closeSkip() {
+    var box = document.querySelector('.skip-menu'); if (!box) return false;
+    var btn = box.parentNode.querySelector('[data-skip]'); box.remove(); if (btn) btn.setAttribute('aria-expanded', 'false');
+    return btn || true;
   }
+  function skipMenu(id, isToday, btn) {
+    if (closeSkip()) return;
+    var box = document.createElement('div'), more = '" data-skipid="' + id + '"' + (isToday ? ' data-skiptoday="1"' : '');
+    box.className = 'skip-menu'; box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Why skip it?');
+    box.innerHTML = '<p class="small">Why skip it? It won’t come again either way.</p>'
+      + '<button class="btn" type="button" data-skipwhy="know' + more + '>I already use it</button>'
+      + '<button class="btn" type="button" data-skipwhy="useless' + more + '>Not useful to me</button>';
+    btn.parentNode.appendChild(box); btn.setAttribute('aria-expanded', 'true');
+  }
+  document.addEventListener('click', function (e) { if (!e.target.closest('.skip-menu, [data-skip]')) closeSkip(); });
+  document.addEventListener('keydown', function (e) { if (e.key !== 'Escape') return; var btn = closeSkip(); if (btn && btn.focus) btn.focus(); });
   function skip(id, why, isToday) {
     var p = S.profile; if (!p) return;
     p.skipped = (p.skipped || []).filter(function (x) { return x !== id; }).concat([id]);
@@ -1093,7 +1119,7 @@
     var card = btn.closest('.quiz'), id = card.dataset.q; if (card.classList.contains('done')) return;
     var day = reviewDay(); day.quiz = day.quiz || {}; day.quiz[id] = btn.dataset.qa; store.set('revDay', day);
     setReview(id, btn.dataset.ok === '1');
-    showQuiz(card, btn.dataset.qa);
+    showQuiz(card, btn.dataset.qa); focusNote(card);
   }
   function showQuiz(card, chosen) {
     var ok = null; card.classList.add('done');
@@ -1102,7 +1128,7 @@
       b.disabled = true;
     });
     var gap = card.querySelector('.gap'), good = ok && ok.dataset.qa === chosen;
-    gap.textContent = ok ? ok.dataset.qa : ''; gap.classList.add('filled');
+    gap.textContent = gap.dataset.gone; gap.classList.add('filled');            // "took his excuse at face value", as in the sentence
     var st = reviews()[card.dataset.q];
     card.insertAdjacentHTML('beforeend', '<p class="recall-note">' + (good ? 'Right. ' : 'Not this time. ') + (st ? recallText(st).replace('Good. ', '') : '') + '</p>');
   }
@@ -1111,7 +1137,7 @@
     if (now) store.set('r:' + eid, now); else store.del('r:' + eid);
     [].forEach.call(t.parentNode.children, function (b) { b.setAttribute('aria-pressed', String(b.dataset.rate === now)); });
     if (PUSH) api('/rate', { client: clientId(), id: eid, rating: now || 'none' }).catch(function () {});
-    if (!S.profile) return;
+    if (!S.profile) { scheduleSync(); return; }
     // one rating per word counts: setting, changing or removing it recomputes the level from the start
     var before = P.effectiveEdge(S.profile);
     P.setRating(S.profile, DATA, eid, now);
@@ -1130,7 +1156,7 @@
   });
 
   // ---------- start ----------
-  function topDate() { document.getElementById('top-date').textContent = prettyDate(today(), false).replace(/^(\w+) (\d+)$/, '$2 $1'); }
+  function topDate() { document.getElementById('top-date').textContent = prettyDate(today(), false); }
   var shownDate = null;
   // the index is fetched again when the app comes back after a few hours or on a new day, so new words show up
   var loadedAt = 0, loadedText = '', started = false;
@@ -1148,11 +1174,14 @@
   function refresh() {
     var stale = Date.now() - loadedAt > 3 * 3600e3 || today() !== shownDate, before = stateKey();
     (stale ? loadIndex().catch(function () {}) : Promise.resolve()).then(reload).then(function () {
-      if (today() !== shownDate) { shownDate = today(); topDate(); }
-      if (stateKey() !== before) rerender(); else paintDot();
+      var newDay = today() !== shownDate; if (newDay) { shownDate = today(); topDate(); }
+      if (newDay && pageOf() === 'today') route();                  // the new word, from the top
+      else if (stateKey() !== before) rerender(); else paintDot();
     }).catch(function (err) { if (window.console) console.error(err); });
   }
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';       // route() puts you back where you were
+  try { places = JSON.parse(sessionStorage.getItem('wotd:places')) || {}; } catch (_) {}      // also after an update, or the phone, reloads the app
+  window.addEventListener('pagehide', function () { try { sessionStorage.setItem('wotd:places', JSON.stringify(places)); } catch (_) {} });
   window.addEventListener('scroll', function () { if (!T) places[shownHash] = window.scrollY; }, { passive: true });
   window.addEventListener('hashchange', onHash);
   document.addEventListener('visibilitychange', function () {
@@ -1168,24 +1197,27 @@
   Promise.all([loadIndex(), reload().then(ensureCode)]).then(function () {
     return (S.profile && S.profile.theta0 == null) ? upgradeProfile() : null;
   }).then(function () {
-    if (history.state && typeof history.state.n === 'number') here = history.state;
+    var again = history.state && typeof history.state.n === 'number';
+    if (again) here = history.state;
     else remember({ n: 0, tab: TABS.indexOf(pageOf()) >= 0 ? pageOf() : pageOf() === 'w' ? 'library' : 'today' });
-    started = true; shownHash = location.hash; shownDate = today(); topDate(); route();
+    started = true; shownHash = location.hash; shownDate = today(); topDate(); route({ y: again ? places[shownHash] : 0 });
     if (PUSH) scheduleSync(1000, true);                      // whichever comes last, the words or the service's address, starts the first sync
   }).catch(function (err) {
     view.innerHTML = '<p class="empty">Could not load the words. Check your connection.</p><p class="acts"><button class="btn" type="button" data-reload="1">Try again</button></p>';
     if (window.console) console.error(err);
   });
 
-  // Updates: check for a new version every time the app comes to the front, and reload once when it takes over
-  var VERSION = '24 · 16 Dec 2026';
+  // Updates: look for a new version every time the app comes to the front, and reload once when it takes over; if you
+  // are in the middle of something, the next time you come back to the app
+  var VERSION = '25 · 22 Dec 2026';
   if ('serviceWorker' in navigator) {
-    var hadController = !!navigator.serviceWorker.controller, reloaded = false;
+    var hadController = !!navigator.serviceWorker.controller, update = false;
+    var takeOver = function () { if (update && !midway()) { update = false; location.reload(); } };
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
-      document.addEventListener('visibilitychange', function () { if (reg && !document.hidden) reg.update().catch(function () {}); });
+      document.addEventListener('visibilitychange', function () { if (document.hidden) return; takeOver(); if (reg) reg.update().catch(function () {}); });
     }).catch(function () {});
     navigator.serviceWorker.addEventListener('controllerchange', function () {
-      if (hadController && !reloaded && !T) { reloaded = true; location.reload(); }
+      if (hadController) { update = true; takeOver(); } hadController = true;
     });
   }
 
@@ -1291,9 +1323,9 @@
     return fetch('push/deployed.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (p) {
       if (!(p && p.worker_url && p.vapid_public)) throw new Error('no alert service');
       if (PUSH) return;
-      PUSH = p; paintSync(); checkAlert();
+      PUSH = p; PUSHFAIL = false; paintSync(); checkAlert();
       if (started) scheduleSync(1000, true);
-    }).catch(function () { paintBell(); });
+    }).catch(function () { PUSHFAIL = true; paintBell(); paintSync(); });
   }
   loadPush();
   // ask the browser not to clear this app's storage when space runs low (the installed app only: some browsers ask the reader)

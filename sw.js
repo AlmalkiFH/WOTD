@@ -6,12 +6,13 @@
 // - The app's own files carry a version (?v=) and are cached with it.
 // The alert names YOUR word: the push only wakes the phone, and the word is chosen here with the same code the page uses
 // (assets/pick.js), from the level and history on this phone.
-importScripts('assets/pick.js?v=24');
+importScripts('assets/pick.js?v=25');
 
-const CACHE = 'wotd-v24', ENTRIES = 'wotd-entries';
-const CORE = ['./', './index.html', './assets/style.css?v=24', './assets/app.js?v=24', './assets/pick.js?v=24', './assets/sync.js?v=24', './words.json',
+const CACHE = 'wotd-v25', ENTRIES = 'wotd-entries';
+const CORE = ['./', './index.html', './assets/style.css?v=25', './assets/app.js?v=25', './assets/pick.js?v=25', './assets/sync.js?v=25', './words.json',
   './calibration.json', './manifest.webmanifest', './push/deployed.json',
-  './assets/fonts/eb-garamond.woff2', './assets/fonts/eb-garamond-italic.woff2', './assets/fonts/eb-garamond-latin-ext.woff2'];
+  './assets/fonts/eb-garamond.woff2', './assets/fonts/eb-garamond-italic.woff2', './assets/fonts/eb-garamond-latin-ext.woff2',
+  './assets/fonts/eb-garamond-greek.woff2'];                     // Greek: the θ of the pronunciations
 const SLOW = 4000;                              // ms to wait for the site before showing the saved copy
 
 self.addEventListener('install', e => {

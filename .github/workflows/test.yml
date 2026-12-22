@@ -1,5 +1,5 @@
 name: Aptly tests
-# Every push and pull request: the rules and data, the alert service, and the app in a real browser.
+# Every push and pull request: the rules and data, the alert service, and the app in two real browsers.
 on:
   push:
     branches: [main]
@@ -25,11 +25,13 @@ jobs:
       - name: Install
         run: |
           pip install -q wordfreq numpy playwright
-          playwright install --with-deps chromium
+          playwright install --with-deps chromium webkit
           npm install --no-save --no-audit --no-fund axe-core
       - name: Rules, data and alert service
         run: sh tools/tests/all.sh
-      - name: The app in a browser
+      - name: The app in Chrome's engine
         run: python3 tools/tests/app_test.py
+      - name: The app in Safari's engine, as on an iPhone
+        run: BROWSER=webkit python3 tools/tests/app_test.py
       - name: The tests change no files
         run: git diff --exit-code

@@ -61,7 +61,7 @@ Anyone can read `GET /levels` (readers per level) and `GET /reader` (the last ac
 
 ## Changing it
 
-1. Make the change and run the tests: `sh tools/tests/all.sh`, then `python3 tools/tests/app_test.py` for the app in a browser. Both also run on every push.
+1. Make the change and run the tests: `sh tools/tests/all.sh`, then `python3 tools/tests/app_test.py` for the app in a browser (`BROWSER=webkit` for Safari's engine). All of it also runs on every push.
 2. If anything in `index.html`, `sw.js` or `assets/` changed, run `python3 tools/release.py`: phones only take new files under a new version number.
 3. Push to `main`. GitHub Pages publishes the app in a few minutes; a change in `push/` also deploys the worker. When the app needs something new from the worker, push the worker first.
 
