@@ -284,12 +284,12 @@
     var easiest = Math.min.apply(null, DATA.entries.map(P.coord).filter(function (v) { return v != null; }));
     var below = P.deliveryPoint(prof) < easiest - 0.75;
     return '<div class="lvl"><p class="lvl-code">' + esc(c.code) + '</p><p class="lvl-desc">' + esc(c.desc)
-      + (towards(c) ? ', ' + esc(towards(c)) : '') + '</p></div>'
+      + (!towards(c) ? '' : c.pct < 0.05 ? '. Next: ' + esc(c.next) : ', ' + esc(towards(c))) + '</p></div>'
       + '<div class="scale" role="img" aria-label="Your level: ' + esc(levelText(c)) + '.">'
       + '<div class="cells">' + cells + '</div>'
       + '<div class="labels">' + CELLS.map(function (n) { return '<span>' + n + '</span>'; }).join('') + '</div></div>'
       + '<p class="scale-note">Daily words: ' + (daily.indexOf('beyond') >= 0 ? 'rarer than the C2 word lists' : daily + ' level')
-      + ', used about ' + txt.from + '&ndash;' + txt.to + ' times per million words of English.</p>'
+      + ', used about ' + txt.from + '&ndash;&#8288;' + txt.to + ' times per million words of English.</p>'
       + (below ? '<p class="small">Aptly’s word list starts at about ' + P.wordLevel(easiest, DATA.scale) + ', so for now your words will be harder than this.</p>' : '');
   }
   var FLAG = { us: '<span class="flag" aria-hidden="true">🇺🇸</span>', uk: '<span class="flag" aria-hidden="true">🇬🇧</span>' };
@@ -470,8 +470,8 @@
     if (p) {
       h += scaleHTML(p);
       var ready = P.stockFor(p, DATA, S.history, R());
-      h += '<p class="small">' + (ready >= 14 ? 'About ' + Math.floor(ready / 7) + ' weeks' : ready + (ready === 1 ? ' day' : ' days'))
-        + ' of words are ready at your level. New ones are written every day, for every level.</p>';
+      h += '<p class="small">' + (ready >= 14 ? 'About ' + Math.floor(ready / 7) + ' weeks of words are' : !ready ? 'No words are' : ready === 1 ? 'One day of words is' : ready + ' days of words are')
+        + ' ready at your level' + (ready ? '' : ' yet') + '. New ones are written every day, for every level.</p>';
       h += '<details class="more"><summary>How the level works</summary><p class="small">CEFR is the scale TOEFL and IELTS scores map to, from A1 (beginner) to C2. You reach a level when you recognise about 80% of its words; the last cell is the native-speaker range.</p>';
       h += '<p class="small">Yours was set on ' + esc(prettyDate(p.at.slice(0, 10))) + ' from 20 swipes'
         + (p.ratings ? ' and tuned by ' + p.ratings + (p.ratings === 1 ? ' rating' : ' ratings') : '') + '. Each “too easy”, “just right” or “too obscure” moves it a little, less as it settles.</p>';
@@ -545,7 +545,7 @@
     document.getElementById('undo').disabled = !T.st.trials.length;
     document.getElementById('stage').innerHTML = '<div class="swipe-card" id="card" tabindex="0" aria-label="' + esc(w) + '">'
       + '<span class="stamp s-use">Use it</span><span class="stamp s-unk">Don’t know</span><span class="stamp s-know">Know it</span>'
-      + '<p class="sw-word' + (w.length > 12 ? ' long' : '') + '">' + esc(w) + '</p>'
+      + '<h1 class="sw-word' + (w.length > 12 ? ' long' : '') + '">' + esc(w) + '</h1>'
       + (n === 1 ? '<p class="sw-hint">Swipe the card, or use the buttons</p>' : '') + '</div>';
     T.busy = false;
     attachSwipe(document.getElementById('card'));
@@ -880,8 +880,9 @@
     var key = id + '|' + R();
     if (CARDS[key] || !document.createElement('canvas').toBlob) return Promise.resolve(CARDS[key] || null);
     var e = V(F(id)); if (!e.write) return Promise.resolve(null);
-    var serif = '"EB Garamond", "EB Garamond Greek", Georgia, serif', said = e.term + e.ipa;    // the IPA is in other font files
-    return (document.fonts ? Promise.all(['600 40px', '500 40px', 'italic 40px', 'italic 600 40px', '40px'].map(function (f) { return document.fonts.load(f + ' ' + serif, said); })).catch(function () {}) : Promise.resolve())
+    var serif = '"EB Garamond", "EB Garamond Greek", Georgia, serif';
+    // the IPA is set upright only, from font files of its own
+    return (document.fonts ? Promise.all(['600 40px', 'italic 40px', '40px'].map(function (f) { return document.fonts.load(f + ' ' + serif, f === '40px' ? e.ipa + 'a' : 'a'); })).catch(function () {}) : Promise.resolve())
       .then(function () {
         var W = 1080, H = 1350, M = 90, IN = W - 2 * M, INK = '#1E1A14', INK2 = '#4A4235', MUTED = '#675D4B', RED = '#8E2B1F', RULE = '#D8CEB6';
         var c = document.createElement('canvas'); c.width = W; c.height = H;
