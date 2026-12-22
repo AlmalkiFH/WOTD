@@ -1,20 +1,24 @@
-// WOTD alert service (Cloudflare Worker, ES module). Copied from the ChE Mētis alert worker and kept separate from it,
-// with its own subscriber list (KV) and its own push keys, so neither can affect the other.
-// Bindings: KV namespace SUBS; secrets VAPID_PUBLIC, VAPID_PRIVATE (base64url raw keys), VAPID_SUBJECT;
-// vars SITE (https://almalkifh.github.io/WOTD) and ALERTS_URL (this worker's own address, for delivery receipts).
+// Aptly alert service (Cloudflare Worker "wotd-alerts", ES module). Copied from the ChE Mētis alert worker and kept
+// separate from it, with its own subscriber list (KV) and its own push keys, so neither can affect the other.
+// Bindings: KV namespace SUBS; rate limits READS and WRITES (wrangler.toml); secrets VAPID_PUBLIC, VAPID_PRIVATE
+// (base64url raw keys), VAPID_SUBJECT; vars SITE (https://almalkifh.github.io/WOTD) and ALERTS_URL (this worker's own
+// address, for delivery receipts).
 // Cron: every 5 min from 09:30 to 09:55 UTC (12:30–12:55 Riyadh). The first run of the day sends; later runs finish
 // any remaining batches, or retry if the site could not be read.
-//   POST /subscribe    body = PushSubscription JSON          -> stores it
-//   POST /unsubscribe  body = { endpoint }                   -> removes it
-//   POST /ack          body = { endpoint, day }              -> the phone's receipt: the alert reached it
-//   POST /test         body = { endpoint }                   -> a test alert to that phone (once per 5 min)
-//   POST /rate         body = { client, id, rating }         -> too easy / just right / too obscure, per entry
-//   GET  /p/<code>     -> a profile: every entry of it (assets/sync.js)
-//   POST /p/<code>     body = { entries, meta }              -> merges the entries (the later change of each wins), keeps
-//                                                              the level summary, returns the merged profile
-//   GET  /reader       -> the most recently active reader's level and requests, no code or history (daily top-up)
-//   GET  /levels       -> readers per level band, last 30 days, counts only (the daily top-up writes where readers are)
-//   GET  /status       -> subscribers, last day sent, delivery receipts, ratings, counts of profiles (no contents)
+//   POST /subscribe        body = PushSubscription JSON      -> stores it
+//   POST /unsubscribe      body = { endpoint }               -> removes it
+//   POST /ack              body = { endpoint, day }          -> the phone's receipt: the alert reached it
+//   POST /test             body = { endpoint }               -> a test alert to that phone (once per 5 min)
+//   POST /rate             body = { client, id, rating }     -> too easy / just right / too obscure, per entry
+//   GET  /p/<code>         -> a profile: every entry of it (assets/sync.js)
+//   POST /p/<code>         body = { entries, meta }          -> merges the entries (the later change of each wins), keeps
+//                                                               the level summary, returns the merged profile; an entry it
+//                                                               can't take is listed in `ignored`, the rest go in
+//   POST /p/<code>/delete  -> deletes the profile; the code then answers 410, so no other device brings it back
+//   GET  /reader           -> the last active reader's level, and the words asked for by every reader of the last 60 days,
+//                             no codes or history (daily top-up)
+//   GET  /levels           -> readers per level band, last 30 days, counts only (the daily top-up writes where readers are)
+//   GET  /status           -> subscribers, last day sent, delivery receipts, ratings, counts of profiles (no contents)
 // Only push-service hosts are accepted as endpoints, so the list cannot be abused to send requests elsewhere.
 
 const ALLOWED_HOSTS = [/\.push\.apple\.com$/, /^fcm\.googleapis\.com$/, /\.notify\.windows\.com$/,
@@ -124,22 +128,28 @@ export function alertFor(e, n, env) {
 }
 
 async function tick(env, now = Date.now()) {
+  const today = riyadhDate(now), last = Number(await env.SUBS.get('lastday') || 0);
   const pending = await env.SUBS.get('job', 'json');
-  if (pending) return sendBatch(env, pending);                        // finish today's batches first
+  if (pending && pending.date === today) {                            // finish today's batches first
+    if (last < pending.day) await env.SUBS.put('lastday', String(pending.day));
+    return sendBatch(env, pending);
+  }
+  if (pending) await env.SUBS.delete('job');                          // left over from another day: never hold up today's
   const r = await fetch(`${env.SITE}/words.json?t=${now}`, { cf: { cacheTtl: 0 } });
   if (!r.ok) return { error: `site ${r.status}` };                    // not claimed: the next run retries
   const words = await r.json();
-  const n = dayNumber(words.start, riyadhDate(now));
+  const n = dayNumber(words.start, today);
   if (n < 1) return { before_start: words.start };
-  const last = Number(await env.SUBS.get('lastday') || 0);
   if (n <= last) return { already_sent: last };
   const e = entryFor(words, n);
-  await env.SUBS.put('lastday', String(n));                            // claim the day before sending, so it is sent once
-  return sendBatch(env, { day: n, term: e.term, cursor: null, sent: 0, removed: 0, payload: JSON.stringify(alertFor(e, n, env)) });
+  const job = { day: n, date: today, term: e.term, cursor: null, sent: 0, removed: 0, payload: JSON.stringify(alertFor(e, n, env)) };
+  await env.SUBS.put('job', JSON.stringify(job));                      // saved first: if this run dies, the next one sends it
+  await env.SUBS.put('lastday', String(n));                            // the day is claimed, so it is sent once
+  return sendBatch(env, job);
 }
 
 const cors = env => ({ 'Access-Control-Allow-Origin': new URL(env.SITE).origin, 'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type', 'Content-Type': 'application/json' });
+  'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
 const json = (env, obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: cors(env) });
 
 async function listAll(env, prefix) {
@@ -148,15 +158,33 @@ async function listAll(env, prefix) {
   return out;
 }
 
+// Too many requests from one address? Counted by Cloudflare per minute and per location (limits in wrangler.toml), to
+// keep one address from using up the free plan's daily storage writes and lists, or guessing codes.
+async function tooMany(env, name, req) {
+  if (!env[name]) return false;                                        // not set up (tests)
+  const ip = req.headers.get('CF-Connecting-IP') || 'none';
+  const key = ip.includes(':') ? ip.split(':').slice(0, 4).join(':') : ip;     // an IPv6 home or phone has a whole /64
+  try { return !(await env[name].limit({ key })).success; } catch { return false; }
+}
+
 // keys of a profile entry (assets/sync.js)
-const ENTRY_KEY = /^(level|region|reviewed|h:\d{4}-\d{2}-\d{2}|[frus]:[a-z0-9-]{1,60}|q:[a-z' -]{1,60})$/;
-// the readers active in the last `days` days, most recent first: their level summary only
-async function readersSince(env, days) {
+const ENTRY_KEY = /^(level|region|reviewed|h:\d{4}-\d{2}-\d{2}|[frusv]:[a-z0-9-]{1,60}|q:[a-z' -]{1,60})$/;
+const ENTRY_MAX = 8192, PROFILE_MAX = 1048576, BODY_MAX = 1200000;
+// a time from a phone whose clock runs ahead counts as now, so its changes can't outrank everyone's until then
+const entryTime = (t, now) => (t > now + 6e4 ? now : t);
+const goodEntry = e => !!e && typeof e === 'object' && typeof e.t === 'number' && Number.isFinite(e.t) && e.t >= 0 &&
+  JSON.stringify(e.v === undefined ? null : e.v).length <= ENTRY_MAX;
+// the level summary is also kept in the key's metadata (1 KB at most), so counting readers doesn't read every profile
+const summary = rec => ({ updated: rec.updated, ...(rec.meta ? { theta: rec.meta.theta, region: rec.meta.region, ratings: rec.meta.ratings, asks: (rec.meta.requests || []).length } : {}) });
+// the readers active in the last `days` days, most recent first: their level summary only (withAsks: and the words they asked for)
+async function readersSince(env, days, withAsks, keys) {
   const since = new Date(Date.now() - days * 864e5).toISOString(), out = [];
-  for (const k of await listAll(env, 'p:')) {
-    if (!(k.metadata && k.metadata.updated >= since)) continue;
-    const rec = await env.SUBS.get(k.name, 'json');
-    if (rec && rec.meta) { const { t, ...m } = rec.meta; out.push({ ...m, received: rec.updated }); }
+  for (const k of keys || await listAll(env, 'p:')) {
+    const m = k.metadata;
+    if (!m || m.deleted || !(m.updated >= since)) continue;
+    if (m.asks !== undefined && !(withAsks && m.asks)) { out.push({ theta: m.theta, region: m.region, ratings: m.ratings, requests: [], received: m.updated }); continue; }
+    const rec = await env.SUBS.get(k.name, 'json');                    // it asked for words, or was saved before the summary was in the metadata
+    if (rec && rec.meta) out.push({ theta: rec.meta.theta, region: rec.meta.region, ratings: rec.meta.ratings, requests: rec.meta.requests || [], received: rec.updated });
   }
   return out.sort((a, b) => (a.received < b.received ? 1 : -1));
 }
@@ -164,112 +192,133 @@ async function readersSince(env, days) {
 export { tick };
 export default {
   async fetch(req, env) {
-    const { pathname } = new URL(req.url);
-    if (req.method === 'OPTIONS') return new Response(null, { headers: cors(env) });
-    if (req.method === 'GET' && pathname === '/status') {
-      // counts only: no profile, code or word history is listed here
-      const subs = await listAll(env, 'sub:');
-      const lastday = Number(await env.SUBS.get('lastday') || 0);
-      const acks = (await listAll(env, `ack:${lastday}:`)).map(k => k.metadata && k.metadata.at).sort();
-      const ratings = {};
-      for (const k of await listAll(env, 'rate:')) {
-        const id = k.name.split(':')[1], r = k.metadata && k.metadata.r; if (!r) continue;
-        ratings[id] = ratings[id] || { easy: 0, right: 0, obscure: 0 }; ratings[id][r] = (ratings[id][r] || 0) + 1;
-      }
-      const readers = await readersSince(env, 30);
-      return json(env, { subscribers: subs.length, lastday, sending: !!(await env.SUBS.get('job')), lastsend: await env.SUBS.get('lastsend', 'json'),
-        delivery: { day: lastday, received: acks.length, first_received: acks[0] || null, last_received: acks[acks.length - 1] || null },
-        ratings, profiles: (await listAll(env, 'p:')).length, active_30_days: readers.length });
+    try { return await handle(req, env); }
+    catch (e) {                                                        // e.g. the storage's daily limit: say so in a form the app can read
+      console.error(e); return json(env, { error: 'the service could not finish this; try again later' }, 503);
     }
-    if (req.method === 'GET' && pathname === '/levels') {
-      // how many readers sit at each level band (where their daily words come from), active in the last 30 days.
-      // Counts only: the daily writer shares out its writing by these, so the list grows where readers are.
-      const since = new Date(Date.now() - 30 * 864e5).toISOString(), bands = {};
-      const readers = (await readersSince(env, 30)).filter(m => typeof m.theta === 'number');
-      for (const m of readers) { const b = String(Math.max(1, Math.min(7, Math.round(m.theta + 0.5)))); bands[b] = (bands[b] || 0) + 1; }
-      return json(env, { readers: readers.length, since, bands });
-    }
-    if (req.method === 'GET' && pathname === '/reader') {
-      // the most recently active reader's level and requested words, with no code and no history (the daily top-up)
-      const readers = await readersSince(env, 3650);
-      return json(env, { reader: readers.length ? readers[0] : null });
-    }
-    if (req.method === 'GET' && pathname === '/pickstate') {
-      // read-only, for the move to /p/<code>: what a phone sent before version 23, until it opens version 23 once
-      const c = new URL(req.url).searchParams.get('c') || '';
-      if (!/^[a-z0-9]{8,40}$/.test(c)) return json(env, { error: 'bad request' }, 400);
-      return json(env, { state: await env.SUBS.get(`pickstate:${c}`, 'json') });
-    }
-    // ---- Profiles: one per profile code, live on every device that uses the code (assets/sync.js) ----
-    const pm = pathname.match(/^\/p\/([a-z0-9]{8,40})$/);
-    if (pm) {
-      const key = `p:${pm[1]}`, rec = (await env.SUBS.get(key, 'json')) || { entries: {} };
-      if (req.method === 'GET') return json(env, { entries: rec.entries, updated: rec.updated || null });
-      if (req.method !== 'POST') return json(env, { error: 'not found' }, 404);
-      let body; try { body = await req.json(); } catch { return json(env, { error: 'bad json' }, 400); }
-      const incoming = body && body.entries && typeof body.entries === 'object' ? body.entries : {};
-      const merged = { ...rec.entries }; let changed = false;
-      for (const [k, e] of Object.entries(incoming)) {
-        if (!ENTRY_KEY.test(k) || !e || typeof e.t !== 'number' || !Number.isFinite(e.t) || e.t < 0 || e.t > Date.now() + 864e5) return json(env, { error: 'bad entry ' + k.slice(0, 40) }, 400);
-        if (JSON.stringify(e.v === undefined ? null : e.v).length > 8192) return json(env, { error: 'entry too large ' + k.slice(0, 40) }, 400);
-        if (!merged[k] || e.t > merged[k].t) { merged[k] = { v: e.v === undefined ? null : e.v, t: e.t }; changed = true; }
-      }
-      const m = body.meta && typeof body.meta === 'object' ? body.meta : null;
-      const fresh = m && (!rec.meta || !(rec.meta.t > (Number(m.t) || 0)));   // an older summary does not replace a newer one
-      const meta = fresh ? { t: Number(m.t) || 0, theta: typeof m.theta === 'number' && m.theta >= -2 && m.theta <= 7 ? m.theta : null, region: m.region === 'uk' ? 'uk' : 'us',
-        ratings: Math.max(0, Math.min(100000, Number(m.ratings) || 0)),
-        requests: (Array.isArray(m.requests) ? m.requests : []).map(String).filter(w => /^[a-z' -]{1,40}$/i.test(w)).slice(0, 25) } : rec.meta || null;
-      const metaChanged = JSON.stringify(meta) !== JSON.stringify(rec.meta || null);
-      if (changed || metaChanged) {
-        const out = { entries: merged, meta, updated: new Date().toISOString() };
-        const blob = JSON.stringify(out);
-        if (blob.length > 1048576) return json(env, { error: 'profile too large' }, 400);
-        await env.SUBS.put(key, blob, { metadata: { updated: out.updated } });
-        return json(env, { entries: merged, updated: out.updated });
-      }
-      return json(env, { entries: merged, updated: rec.updated || null });
-    }
-    if (req.method !== 'POST') return json(env, { error: 'not found' }, 404);
-    let body; try { body = await req.json(); } catch { return json(env, { error: 'bad json' }, 400); }
-    if (pathname === '/rate') {
-      const { client, id, rating } = body || {};
-      if (!/^[a-z0-9]{8,40}$/.test(String(client)) || !/^[a-z0-9-]{1,60}$/.test(String(id))) return json(env, { error: 'bad request' }, 400);
-      const k = `rate:${id}:${client}`;
-      if (rating === 'none') { await env.SUBS.delete(k); return json(env, { ok: true }); }
-      if (!['easy', 'right', 'obscure'].includes(rating)) return json(env, { error: 'bad rating' }, 400);
-      await env.SUBS.put(k, '1', { metadata: { r: rating, at: new Date().toISOString() } });
-      return json(env, { ok: true });
-    }
-    let host; try { host = new URL(body.endpoint).hostname; } catch { return json(env, { error: 'bad endpoint' }, 400); }
-    if (!ALLOWED_HOSTS.some(rx => rx.test(host))) return json(env, { error: 'endpoint not allowed' }, 400);
-    const k = await keyFor(body.endpoint);
-    if (pathname === '/subscribe') {
-      if (!body.keys || !body.keys.p256dh || !body.keys.auth) return json(env, { error: 'missing keys' }, 400);
-      const sub = { endpoint: body.endpoint, keys: { p256dh: body.keys.p256dh, auth: body.keys.auth } };
-      if (JSON.stringify(sub).length > 1000) return json(env, { error: 'too large' }, 400);
-      await env.SUBS.put(k, '1', { metadata: sub });
-      return json(env, { ok: true });
-    }
-    if (pathname === '/unsubscribe') { await env.SUBS.delete(k); return json(env, { ok: true }); }
-    if (pathname === '/ack') {
-      const day = Number(body.day), max = Number(await env.SUBS.get('lastday') || 0);
-      if (!Number.isInteger(day) || day < 1 || day > max) return json(env, { error: 'bad day' }, 400);
-      const ak = `ack:${day}:${k}`;
-      if (await env.SUBS.get(ak)) return json(env, { ok: true, dup: true });
-      if (!(await env.SUBS.getWithMetadata(k)).metadata) return json(env, { error: 'not subscribed' }, 404);
-      await env.SUBS.put(ak, '1', { metadata: { at: new Date().toISOString() }, expirationTtl: 60 * 864e2 });
-      return json(env, { ok: true });
-    }
-    if (pathname === '/test') {
-      const rec = await env.SUBS.getWithMetadata(k);
-      if (!rec.metadata) return json(env, { error: 'not subscribed' }, 404);
-      if (await env.SUBS.get('t:' + k)) return json(env, { error: 'wait a few minutes' }, 429);
-      await env.SUBS.put('t:' + k, '1', { expirationTtl: 300 });
-      const payload = JSON.stringify({ title: 'WOTD', body: 'Test alert: the daily word will arrive like this.', url: env.SITE + '/#/today' });
-      const r = await sendOne(rec.metadata, payload, env, await vapidAuth(rec.metadata.endpoint, env), 'wotd-test');
-      return json(env, { ok: r.ok, status: r.status }, r.ok ? 200 : 502);
-    }
-    return json(env, { error: 'not found' }, 404);
   },
   async scheduled(event, env, ctx) { ctx.waitUntil(tick(env)); },
 };
+
+async function handle(req, env) {
+  const { pathname } = new URL(req.url);
+  if (req.method === 'OPTIONS') return new Response(null, { headers: cors(env) });
+  if (await tooMany(env, req.method === 'POST' ? 'WRITES' : 'READS', req)) return json(env, { error: 'too many requests; try again in a minute' }, 429);
+  if (Number(req.headers.get('Content-Length') || 0) > BODY_MAX) return json(env, { error: 'too large' }, 413);
+  if (req.method === 'GET' && pathname === '/status') {
+    // counts only: no profile, code or word history is listed here
+    const subs = await listAll(env, 'sub:');
+    const lastday = Number(await env.SUBS.get('lastday') || 0);
+    const acks = (await listAll(env, `ack:${lastday}:`)).map(k => k.metadata && k.metadata.at).sort();
+    const ratings = {};
+    for (const k of await listAll(env, 'rate:')) {
+      const id = k.name.split(':')[1], r = k.metadata && k.metadata.r; if (!r) continue;
+      ratings[id] = ratings[id] || { easy: 0, right: 0, obscure: 0 }; ratings[id][r] = (ratings[id][r] || 0) + 1;
+    }
+    const profiles = await listAll(env, 'p:'), readers = await readersSince(env, 30, false, profiles);
+    return json(env, { subscribers: subs.length, lastday, sending: !!(await env.SUBS.get('job')), lastsend: await env.SUBS.get('lastsend', 'json'),
+      delivery: { day: lastday, received: acks.length, first_received: acks[0] || null, last_received: acks[acks.length - 1] || null },
+      ratings, profiles: profiles.filter(k => !(k.metadata && k.metadata.deleted)).length, active_30_days: readers.length });
+  }
+  if (req.method === 'GET' && pathname === '/levels') {
+    // how many readers sit at each level band (where their daily words come from), active in the last 30 days.
+    // Counts only: the daily writer shares out its writing by these, so the list grows where readers are.
+    const since = new Date(Date.now() - 30 * 864e5).toISOString(), bands = {};
+    const readers = (await readersSince(env, 30)).filter(m => typeof m.theta === 'number');
+    for (const m of readers) { const b = String(Math.max(1, Math.min(7, Math.round(m.theta + 0.5)))); bands[b] = (bands[b] || 0) + 1; }
+    return json(env, { readers: readers.length, since, bands });
+  }
+  if (req.method === 'GET' && pathname === '/reader') {
+    // the last active reader who has a level, and every recent reader's requested words, with no code, no history and
+    // no hint of who asked for what (the daily top-up writes them all)
+    const readers = await readersSince(env, 3650, true), since = new Date(Date.now() - 60 * 864e5).toISOString();
+    const one = readers.find(m => typeof m.theta === 'number') || readers[0];
+    const asked = new Map();
+    for (const m of readers) if (m.received >= since) for (const w of m.requests) if (!asked.has(w.toLowerCase())) asked.set(w.toLowerCase(), w);
+    return json(env, { reader: one ? { ...one, requests: [...asked.values()].slice(0, 60) } : null });
+  }
+  if (req.method === 'GET' && pathname === '/pickstate') {
+    // read-only, for the move to /p/<code>: what a phone sent before version 23, until it opens version 23 once
+    const c = new URL(req.url).searchParams.get('c') || '';
+    if (!/^[a-z0-9]{8,40}$/.test(c)) return json(env, { error: 'bad request' }, 400);
+    return json(env, { state: await env.SUBS.get(`pickstate:${c}`, 'json') });
+  }
+  // ---- Profiles: one per profile code, live on every device that uses the code (assets/sync.js) ----
+  const pm = pathname.match(/^\/p\/([a-z0-9]{8,40})(\/delete)?$/);
+  if (pm) {
+    const key = `p:${pm[1]}`, rec = (await env.SUBS.get(key, 'json')) || { entries: {} };
+    if (rec.deleted) return json(env, { error: 'deleted', deleted: rec.deleted }, 410);
+    if (pm[2]) {
+      if (req.method !== 'POST') return json(env, { error: 'not found' }, 404);
+      const at = new Date().toISOString();
+      // a note that it was deleted stays for a year, so a phone that still has the code stops instead of sending it all back
+      if (rec.updated) await env.SUBS.put(key, JSON.stringify({ deleted: at }), { metadata: { updated: at, deleted: 1 }, expirationTtl: 365 * 86400 });
+      await env.SUBS.delete(`pickstate:${pm[1]}`);
+      return json(env, { ok: true, deleted: at });
+    }
+    if (req.method === 'GET') return json(env, { entries: rec.entries, updated: rec.updated || null });
+    if (req.method !== 'POST') return json(env, { error: 'not found' }, 404);
+    let body; try { body = await req.json(); } catch { return json(env, { error: 'bad json' }, 400); }
+    const incoming = body && body.entries && typeof body.entries === 'object' ? body.entries : {};
+    const merged = { ...rec.entries }, ignored = [], now = Date.now(); let changed = false;
+    for (const [k, e] of Object.entries(incoming)) {
+      if (!ENTRY_KEY.test(k) || !goodEntry(e)) { ignored.push(k); continue; }     // one bad entry must not hold up the rest
+      const t = entryTime(e.t, now);
+      if (!merged[k] || t > merged[k].t) { merged[k] = { v: e.v === undefined ? null : e.v, t }; changed = true; }
+    }
+    const m = body && body.meta && typeof body.meta === 'object' ? body.meta : null, mt = m ? entryTime(Number(m.t) || 0, now) : 0;
+    const fresh = m && (!rec.meta || !(rec.meta.t > mt));                 // an older summary does not replace a newer one
+    const meta = fresh ? { t: mt, theta: typeof m.theta === 'number' && m.theta >= -2 && m.theta <= 7 ? m.theta : null, region: m.region === 'uk' ? 'uk' : 'us',
+      ratings: Math.max(0, Math.min(100000, Number(m.ratings) || 0)),
+      requests: (Array.isArray(m.requests) ? m.requests : []).map(String).filter(w => /^[a-z' -]{1,40}$/i.test(w)).slice(0, 25) } : rec.meta || null;
+    if (changed || JSON.stringify(meta) !== JSON.stringify(rec.meta || null)) {
+      const out = { entries: merged, meta, updated: new Date().toISOString() };
+      const blob = JSON.stringify(out);
+      if (blob.length > PROFILE_MAX) return json(env, { error: 'profile too large' }, 400);
+      await env.SUBS.put(key, blob, { metadata: summary(out) });
+      return json(env, { entries: merged, updated: out.updated, ...(ignored.length ? { ignored } : {}) });
+    }
+    return json(env, { entries: merged, updated: rec.updated || null, ...(ignored.length ? { ignored } : {}) });
+  }
+  if (req.method !== 'POST') return json(env, { error: 'not found' }, 404);
+  let body; try { body = await req.json(); } catch { return json(env, { error: 'bad json' }, 400); }
+  if (pathname === '/rate') {
+    const { client, id, rating } = body || {};
+    if (!/^[a-z0-9]{8,40}$/.test(String(client)) || !/^[a-z0-9-]{1,60}$/.test(String(id))) return json(env, { error: 'bad request' }, 400);
+    const k = `rate:${id}:${client}`;
+    if (rating === 'none') { await env.SUBS.delete(k); return json(env, { ok: true }); }
+    if (!['easy', 'right', 'obscure'].includes(rating)) return json(env, { error: 'bad rating' }, 400);
+    await env.SUBS.put(k, '1', { metadata: { r: rating, at: new Date().toISOString() } });
+    return json(env, { ok: true });
+  }
+  let host; try { host = new URL(body && body.endpoint).hostname; } catch { return json(env, { error: 'bad endpoint' }, 400); }
+  if (!ALLOWED_HOSTS.some(rx => rx.test(host))) return json(env, { error: 'endpoint not allowed' }, 400);
+  const k = await keyFor(body.endpoint);
+  if (pathname === '/subscribe') {
+    if (!body.keys || !body.keys.p256dh || !body.keys.auth) return json(env, { error: 'missing keys' }, 400);
+    const sub = { endpoint: body.endpoint, keys: { p256dh: body.keys.p256dh, auth: body.keys.auth } };
+    if (JSON.stringify(sub).length > 1000) return json(env, { error: 'too large' }, 400);
+    await env.SUBS.put(k, '1', { metadata: sub });
+    return json(env, { ok: true });
+  }
+  if (pathname === '/unsubscribe') { await env.SUBS.delete(k); return json(env, { ok: true }); }
+  if (pathname === '/ack') {
+    const day = Number(body.day), max = Number(await env.SUBS.get('lastday') || 0);
+    if (!Number.isInteger(day) || day < 1 || day > max) return json(env, { error: 'bad day' }, 400);
+    const ak = `ack:${day}:${k}`;
+    if (await env.SUBS.get(ak)) return json(env, { ok: true, dup: true });
+    if (!(await env.SUBS.getWithMetadata(k)).metadata) return json(env, { error: 'not subscribed' }, 404);
+    await env.SUBS.put(ak, '1', { metadata: { at: new Date().toISOString() }, expirationTtl: 60 * 864e2 });
+    return json(env, { ok: true });
+  }
+  if (pathname === '/test') {
+    const rec = await env.SUBS.getWithMetadata(k);
+    if (!rec.metadata) return json(env, { error: 'not subscribed' }, 404);
+    if (await env.SUBS.get('t:' + k)) return json(env, { error: 'wait a few minutes' }, 429);
+    await env.SUBS.put('t:' + k, '1', { expirationTtl: 300 });
+    const payload = JSON.stringify({ title: 'Aptly', body: 'Test alert: the daily word will arrive like this.', url: env.SITE + '/#/today' });
+    const r = await sendOne(rec.metadata, payload, env, await vapidAuth(rec.metadata.endpoint, env), 'wotd-test');
+    return json(env, { ok: r.ok, status: r.status }, r.ok ? 200 : 502);
+  }
+  return json(env, { error: 'not found' }, 404);
+}

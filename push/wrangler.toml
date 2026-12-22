@@ -14,3 +14,15 @@ crons = ["30,35,40,45,50,55 9 * * *"]
 [[kv_namespaces]]
 binding = "SUBS"
 id = "__KV_ID__"
+
+# Requests one address may make per minute (counted per Cloudflare location). The app needs a few a minute; the limits
+# keep one address from using up the free plan's 1,000 storage writes and 1,000 lists a day, or guessing profile codes.
+[[ratelimits]]
+name = "READS"
+namespace_id = "47101"
+simple = { limit = 60, period = 60 }
+
+[[ratelimits]]
+name = "WRITES"
+namespace_id = "47102"
+simple = { limit = 40, period = 60 }
