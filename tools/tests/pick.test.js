@@ -61,7 +61,7 @@ function simulateReader(T, start, n, seed, pool) {
 }
 // a large made-up pool (2,000 words spread evenly over the scale) isolates the method from today's small word list
 const big = { start: '2026-12-10', entries: Array.from({ length: 2000 }, (_, i) => ({ id: 'w' + i, term: 'w' + i, kind: i % 4 ? 'word' : 'phrase', pos: ['adjective', 'verb', 'noun'][i % 3], fz: 4.6 - 0.4 * (1 + 6 * ((i * 0.618034) % 1)), level: i % 4 ? undefined : 1 + 6 * ((i * 0.618034) % 1) })) };
-for (const [label, pool] of [['2,000-word test pool', big], ['current 90 entries', words]]) {
+for (const [label, pool] of [['2,000-word test pool', big], ['the current list', words]]) {
   for (const [T, start] of [[4.3, 3.3], [4.3, 5.3], [5.0, 4.0]]) {
     const err10 = [], err30 = [], right = [];
     for (let s = 0; s < 200; s++) {
@@ -106,6 +106,7 @@ for (const [label, pool] of [['2,000-word test pool', big], ['current 90 entries
     assert.strictEqual(crypto.createHash('sha1').update(body).digest('hex').slice(0, 8), e.h, e.id + ': hash matches its file');
     assert(full.write && full.speak && full.pairs, e.id + ': full entry has its examples');
     assert(!('write' in e) && !('confuse' in e), e.id + ': the index stays small');
+    assert(!('W' in full) && !('b' in full), e.id + ': scores stay out of the full entry (they change its hash, and phones drop their offline copy)');
   }
   assert.strictEqual(fs.readdirSync(dir).length, words.entries.length, 'no stray entry files');
   const kb = fs.statSync(path.join(__dirname, '../../words.json')).size / words.entries.length / 1024;
@@ -180,4 +181,63 @@ console.log('list order before the test, old-profile migration, Riyadh dates: OK
   W.setRating(p, words, words.entries[5].id, 'easy');
   assert.ok(p.theta >= 3.4, 'a rating after a seed fell back to the old level: ' + p.theta);
   console.log(`seed then rating: level stays from the seed (3.4 -> ${p.theta}): OK`);
+}
+
+// ---- 4. asking for a word ------------------------------------------------------------------------------------------
+{
+  const uk = words.entries.find(e => e.region === 'uk'), prof = o => Object.assign({ at: 'r', theta: 4, sigma: 0.6, theta0: 4, sigma0: 0.6, rated: [], used: [], skipped: [], requests: [] }, o);
+  const next = p => W.pickFor('2027-02-01', words, p, [], { region: 'us' });
+  assert.strictEqual(next(prof({ requests: [{ term: uk.term }] })), uk.id, 'asked for, so it comes whatever the variety');
+  assert.strictEqual(next(prof({ requests: [{ term: 'candid' }], used: ['candid'] })), 'candid', 'asked for after "I use it" in the test');
+  assert.notStrictEqual(next(prof({ requests: [{ term: 'candid' }], skipped: ['candid'] })), 'candid', 'skipped after asking: it stays away');
+  for (const t of ['hedge your bets', 'Hedge one\u2019s bets', "hedge one's bets"]) assert.strictEqual(W.findEntry(words, t).id, 'hedge-ones-bets', t);
+  console.log('requests: other variety, used and skipped words, phrases typed differently: OK');
+}
+
+// ---- 5. the word inside its own example sentences (highlight and quiz) ----------------------------------------------
+{
+  const fs = require('fs'), path = require('path'), miss = [];
+  let n = 0;
+  for (const e of words.entries) {
+    const full = JSON.parse(fs.readFileSync(path.join(__dirname, '../../entries', e.id + '.json'), 'utf8'));
+    for (const v of [W.view(full, 'us'), W.view(full, 'uk')]) for (const s of [v.write, v.speak]) { n++; if (!W.findTerm(s, v.term)) miss.push(v.term + ': ' + s); }
+  }
+  if (miss.length) console.log('not found in their own sentences (no highlight, no quiz question):\n  ' + miss.join('\n  '));
+  assert(miss.length <= n * 0.01, 'nearly every word is found in its own examples');
+  const hit = (s, t) => { const m = W.findTerm(s, t); return m && s.substr(m.i, m.n); };
+  assert.strictEqual(hit('We cut our losses and left.', "cut one's losses"), 'cut our losses');
+  assert.strictEqual(hit('The board has ratified it.', 'ratify'), 'ratified');
+  assert.strictEqual(hit('She threw down the gauntlet.', 'throw down the gauntlet'), 'threw down the gauntlet');
+  assert.strictEqual(hit('The jury\u2019s still out.', 'the jury is still out'), 'The jury\u2019s still out');
+  assert.strictEqual(hit('He took his excuse at face value.', 'take something at face value'), 'took his excuse at face value');
+  assert.strictEqual(hit('They overtook us.', 'overtake'), 'overtook'); assert.strictEqual(hit('Nothing here.', 'tepid'), null);
+  console.log(`examples: the word is found in ${n - miss.length} of ${n} of its own sentences; irregular, possessive and contracted forms: OK`);
+}
+
+// ---- 6. review: answers set when a word comes back --------------------------------------------------------------------
+{
+  const S = W.reviewState, A = W.reviewAnswer, first = '2027-01-01';
+  assert.strictEqual(S(first).due, '2027-01-04', 'first after 3 days');
+  let st = A(S(first), 1, '2027-01-04'); assert.deepStrictEqual([st.n, st.due], [1, '2027-01-14']);
+  st = A(st, 1, '2027-01-16'); assert.deepStrictEqual([st.n, st.due], [2, '2027-02-15'], 'the wait runs from the day you answered');
+  const lapse = A(st, 0, '2027-02-15'); assert.deepStrictEqual([lapse.n, lapse.due], [0, '2027-02-17'], 'forgotten: back in 2 days, from the start');
+  st = A(st, 1, '2027-02-15'); assert.strictEqual(st.due, null, 'known after the 30-day wait: learned');
+  assert.deepStrictEqual(A(A(S(first), 1, '2027-01-04'), 1, '2027-01-04').due, '2027-01-14', 'answering twice in a day counts once');
+  const hist = [['a', '2027-01-01'], ['b', '2027-01-05'], ['c', '2027-01-09'], ['d', '2027-01-10'], ['today', '2027-01-12']].map(([id, date]) => ({ id, date }));
+  const ids = q => q.due.map(x => x.id), q = W.reviewQueue(hist, {}, '2027-01-12', { today: 1 });
+  assert.deepStrictEqual(ids(q), ['a', 'b', 'c'], 'a missed review waits; the longest overdue first'); assert.deepStrictEqual(q.coming.map(x => x.id), ['d']);
+  const r = { a: A(S(hist[0].date), 1, '2027-01-04'), b: { n: 3, due: null, on: '2027-01-08', ok: 1 } }, q2 = W.reviewQueue(hist, r, '2027-01-12', { c: 1, today: 1 });
+  assert.deepStrictEqual([ids(q2), q2.coming.map(x => x.id), q2.learned], [[], ['d', 'a'], 1], 'answered, learned and left-out words are not due');
+  const d1 = W.reviewDay(hist, {}, '2027-01-12', { today: 1 }); assert.deepStrictEqual([d1.cards, d1.ask], [['a', 'b', 'c'], ['d']], 'cards first, then questions; never today\u2019s word');
+  assert.deepStrictEqual(W.reviewDay(hist, {}, '2027-01-12', { today: 1 }), d1, 'the same all day');
+  // a year of one word a day, known 85% of the time, reviewed three days in four: the queue stays short and words get learned
+  const rnd = rng(11), h = [], rev = {}; let day = '2027-01-01', worst = 0;
+  for (let i = 0; i < 365; i++, day = W.addDays(day, 1)) {
+    worst = Math.max(worst, W.reviewQueue(h, rev, day, {}).due.length);
+    const plan = W.reviewDay(h, rev, day, {});
+    if (rnd() < 0.75) plan.cards.concat(plan.ask).forEach(id => { rev[id] = A(S(h.find(x => x.id === id).date, rev[id]), rnd() < 0.85 ? 1 : 0, day); });
+    h.push({ id: 'w' + i, date: day });
+  }
+  const end = W.reviewQueue(h, rev, day, {}); assert(end.learned > 200 && worst < 60, `${end.learned} learned, up to ${worst} waiting`);
+  console.log(`review: schedule, lapses, missed days: OK; a year of words, reviewed three days in four: ${end.learned} of 365 learned, ${end.due.length} waiting (at most ${worst})`);
 }

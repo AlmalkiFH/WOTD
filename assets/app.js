@@ -79,28 +79,8 @@
 
   // ---------- helpers ----------
   function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-  // Find the term inside a sentence. Tries the whole term (first word may be inflected), then without its first word
-  // (catches irregular forms such as "came to a head", "took ... at face value").
-  var IRREG = { come: '(?:come|comes|coming|came)', take: '(?:take|takes|taking|taken|took)', fall: '(?:fall|falls|falling|fallen|fell)',
-                bear: '(?:bear|bears|bearing|bore|borne)', slip: '(?:slip|slips|slipped|slipping)', kick: '(?:kick|kicks|kicked|kicking)' };
-  function findTerm(sentence, term) {
-    var words = term.split(' ').filter(function (w) { return w !== 'something' && w !== '...'; });
-    function rx(ws) {
-      var parts = ws.map(function (w, i) {
-        var e = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/'/g, "['’]");
-        if (i === 0 && IRREG[w]) e = IRREG[w];
-        else if (i === 0 && w.length > 2) e = (w.length > 3 ? e.replace(/e$/, '') : e) + '[\\w-]*';
-        return e;
-      });
-      var head = parts.shift(), gap = ws[0].length > 2 ? "\\s+(?:[\\w’']+\\s+){0,2}?" : '\\s+';
-      return new RegExp('\\b' + head + (parts.length ? gap + parts.join('\\s+') : '') + '\\b', 'i');
-    }
-    var tries = [words]; if (words.length > 2) tries.push(words.slice(1));
-    for (var i = 0; i < tries.length; i++) { var m = sentence.match(rx(tries[i])); if (m) return { i: m.index, n: m[0].length }; }
-    return null;
-  }
   function markTerm(sentence, term) {
-    var m = findTerm(sentence, term);
+    var m = P.findTerm(sentence, term);
     return m ? esc(sentence.slice(0, m.i)) + '<mark>' + esc(sentence.substr(m.i, m.n)) + '</mark>' + esc(sentence.slice(m.i + m.n)) : esc(sentence);
   }
   function perMillionText(fz) {
@@ -125,7 +105,7 @@
   }
   // YouGlish finds the word in real YouTube clips, filtered to American or British speakers
   function youglish(term) {
-    var t = term.replace('...', '').trim();
+    var t = term.replace('...', '').replace(/\bone's\b/, 'your').trim();      // people say "cut your losses", not "one's"
     if (/\bsomething\b/.test(t)) { var parts = t.split(/\s*\bsomething\b\s*/); t = parts[0].length >= parts[1].length ? parts[0] : parts[1]; }
     return 'https://youglish.com/pronounce/' + encodeURIComponent(t.trim()) + '/english/' + R();
   }
@@ -189,7 +169,7 @@
     var h = '';
     if (opts.back) h += '<a class="back" href="' + opts.back + '">&larr; Back</a>';
     h += '<p class="kicker"><span>' + (opts.label || (e.kind === 'phrase' ? 'Phrase of the day' : 'Word of the day')) + '</span>'
-      + (rec ? '<span class="day">No. ' + rec.no + (opts.isToday ? '' : ' &middot; ' + esc(prettyDate(rec.date))) + '</span>' : '') + '</p>';
+      + (rec ? '<span class="day">' + (rec.no ? 'No. ' + esc(rec.no) : '') + (opts.isToday ? '' : ' &middot; ' + esc(prettyDate(rec.date))) + '</span>' : '') + '</p>';
     h += '<div class="headword"><h1' + (e.term.length > 16 ? ' class="long"' : '') + '>' + esc(e.term) + '</h1>'
       + '<button class="star" type="button" data-fav="' + e.id + '" aria-pressed="' + fav + '" aria-label="Save to favourites">' + ICON.star + '</button></div>';
     h += '<div class="sound">' + playBtn(e.term, 'Hear ' + e.term) + '<span class="ipa">' + esc(e.ipa) + '</span>'
@@ -296,110 +276,161 @@
   }
 
   // ---------- views ----------
+  // Each view is built once its data is in. If you have moved on meanwhile (a slow signal), it must not appear over the
+  // page you are on now: every view keeps the number of its visit (routeSeq) and shows itself only if that still holds.
   function vToday() {
+    var visit = routeSeq;
     return ensureToday().then(function (rec) {
       var id = (byId(rec.id) || P.entryForDay(DATA, rec.day)).id;
-      return need([id]).then(function () { view.innerHTML = entryHTML(F(id), rec, { isToday: true }); cardImage(id); });
+      return need([id]).then(function () { if (visit !== routeSeq) return; view.innerHTML = '<div id="alert-here">' + alertLine() + '</div>' + entryHTML(F(id), rec, { isToday: true }); cardSoon(id); });
     });
   }
   function vWord(id) {
-    var e = byId(id); if (!e) return vToday();
-    var back = sessionStorage.getItem('wotd-back') || '#/library';
+    var e = byId(id), visit = routeSeq; if (!e) return vToday();
     return need([id]).then(function () {
-      view.innerHTML = entryHTML(F(id), lastRec(id), { back: back, label: e.kind === 'phrase' ? 'Phrase' : 'Word' });
-      cardImage(id);
+      if (visit !== routeSeq) return;
+      view.innerHTML = entryHTML(F(id), lastRec(id), { back: here.tab === 'today' || here.tab === 'review' ? '#/' + here.tab : '#/library', label: e.kind === 'phrase' ? 'Phrase' : 'Word' });
+      document.title = V(e).term + ' \u00b7 Aptly';
+      cardSoon(id);
     });
+  }
+
+  // ---------- review ----------
+  // Which words are due, what is asked each day and when a word comes back after your answer is worked out in pick.js
+  // (reviewDay, reviewAnswer). Your answers are kept in wotd:rev { id: state } and synced with the profile.
+  function reviews() { return store.get('rev', {}); }
+  function leaveOut() {                      // words that have no place in Review: today's, the ones you use, the ones you skipped
+    var out = {}, r = histOn(today()); if (r) out[r.id] = 1;
+    Object.keys(usedIt()).concat((S.profile && S.profile.skipped) || []).forEach(function (id) { out[id] = 1; });
+    return out;
+  }
+  // the day's cards and questions are fixed the first time they are needed, so an answer or a sync does not shuffle the
+  // rest. wotd:revDay (this device only) = { d: the day, cards: [id], ask: [id], quiz: { id: the answer you tapped } }
+  function reviewDay() {
+    var t = today(), r = store.get('revDay', null);
+    if (r && r.d === t && r.cards && r.ask) return r;
+    var out = leaveOut(), plan = P.reviewDay(S.history.filter(function (h) { return byId(h.id); }), reviews(), t, out), cards = plan.cards;
+    // on a quiet day, saved words fill up to two
+    var favs = store.get('favs', []).filter(function (id) { return byId(id) && !out[id] && cards.indexOf(id) < 0 && plan.ask.indexOf(id) < 0; });
+    for (var i = 0; cards.length < 2 && i < favs.length; i++) cards.push(favs[(S.history.length + i) % favs.length]);
+    r = { d: t, cards: cards, ask: plan.ask, quiz: {} };
+    if (cards.length || plan.ask.length) store.set('revDay', r);
+    return r;
   }
   function reviewItems() {
-    var t = today(), seen = {}, items = [], todayRec = histOn(t), todayId = todayRec && todayRec.id, used = usedIt();
-    [[3, '3 days ago'], [10, '10 days ago'], [30, '30 days ago']].forEach(function (g) {
-      var h = histOn(P.addDays(t, -g[0])); if (!h || seen[h.id] || h.id === todayId || !byId(h.id) || used[h.id]) return;
-      seen[h.id] = 1; items.push({ e: F(h.id), when: g[1] });
+    var t = today(), out = leaveOut(), rev = reviews();
+    return reviewDay().cards.filter(function (id) { return byId(id) && !out[id]; }).map(function (id) {
+      var h = lastRec(id), n = h ? P.daysBetween(h.date, t) : 0, st = rev[id];
+      return { id: id, when: n > 0 ? n + (n === 1 ? ' day ago' : ' days ago') : 'From your favourites', done: st && st.on === t ? st : null };
     });
-    var favs = store.get('favs', []).filter(function (id) { return !seen[id] && byId(id) && id !== todayId && !used[id]; });
-    var k = S.history.length;
-    for (var i = 0; items.length < 2 && i < favs.length; i++) {
-      var id = favs[(k + i) % favs.length]; if (seen[id]) continue; seen[id] = 1;
-      items.push({ e: F(id), when: 'From your favourites' });
-    }
-    return items;
   }
-  // Fill-the-gap quiz: up to three of your past words, each in its own sentence with the word taken out
+  function inDays(date) { var n = P.daysBetween(today(), date); return n <= 0 ? 'today' : n === 1 ? 'tomorrow' : 'in ' + n + ' days'; }
+  function recallText(st) {
+    return !st.ok ? 'It comes back ' + inDays(st.due) + '.' : st.due === null ? 'Learned: you still knew it a month on, so it stops coming back.' : 'Good. It comes back ' + inDays(st.due) + '.';
+  }
+  function setReview(id, ok) {
+    var rev = reviews(), h = lastRec(id), t = today();
+    rev[id] = P.reviewAnswer(P.reviewState(h ? h.date : t, rev[id]), ok, t);
+    store.set('rev', rev); scheduleSync(); paintDot();
+    var c = document.getElementById('coming'); if (c) c.innerHTML = comingHTML();
+    return rev[id];
+  }
+  // the next few words to come back, with when
+  function comingHTML() {
+    var t = today(), day = reviewDay(), rev = reviews(), shown = {}, q = P.reviewQueue(S.history, rev, t, leaveOut());
+    day.cards.concat(day.ask).forEach(function (id) { if (!(rev[id] && rev[id].on === t)) shown[id] = 1; });       // still on this page, not answered yet
+    var rows = q.due.filter(function (x) { return !shown[x.id]; }).map(function (x) { return { id: x.id, due: P.addDays(t, 1) }; })
+      .concat(q.coming.filter(function (x) { return !shown[x.id]; })).filter(function (x) { return byId(x.id); }).slice(0, 4);
+    if (!rows.length) return '';
+    return '<h2 class="sub-title">Coming up</h2><ul class="upnext">' + rows.map(function (x) {
+      return '<li><a href="#/w/' + x.id + '"><span class="t">' + esc(V(byId(x.id)).term) + '</span><span class="d">' + inDays(x.due) + '</span></a></li>';
+    }).join('') + '</ul>';
+  }
+  // Fill-the-gap questions: the day's words (never the ones on its cards, which give them away), each in its own sentence
+  // with the word taken out. Wrong answers that would also be right (its synonyms) are left out. A right answer counts
+  // as knowing the word, a wrong one brings it back sooner.
   function quizItems() {
-    var t = today(), past = S.history.filter(function (h) { return h.date < t && byId(h.id); })
-      .sort(function (a, b) { return a.date < b.date ? 1 : -1; }).map(function (h) { return V(F(h.id)); });
-    var uniq = [], seen = {}; past.forEach(function (e) { if (!seen[e.id]) { seen[e.id] = 1; uniq.push(e); } });
+    var t = today(), uniq = [], seen = {};
+    S.history.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).forEach(function (h) { if (h.date < t && byId(h.id) && !seen[h.id]) { seen[h.id] = 1; uniq.push(V(byId(h.id))); } });
     if (uniq.length < 3) return [];
-    var rnd = (function (a) { return function () { a = (a * 1664525 + 1013904223) % 4294967296; return a / 4294967296; }; })(parseInt(t.replace(/-/g, ''), 10));
-    var pool = uniq.slice(0, 12), qs = [];
-    pool.slice().sort(function () { return rnd() - 0.5; }).forEach(function (e) {
-      if (qs.length >= 3) return;
-      var s = rnd() < 0.5 ? e.write : e.speak, m = s && findTerm(s, e.term); if (!m) return;
-      var others = uniq.filter(function (x) { return x.id !== e.id && x.kind === e.kind; });
-      if (others.length < 2) others = uniq.filter(function (x) { return x.id !== e.id; });
-      var opts = [e.term].concat(others.sort(function () { return rnd() - 0.5; }).slice(0, 2).map(function (x) { return x.term; }));
-      qs.push({ id: e.id, before: s.slice(0, m.i), after: s.slice(m.i + m.n), answer: e.term, opts: opts.sort(function () { return rnd() - 0.5; }) });
-    });
-    return qs;
+    return reviewDay().ask.map(function (id) {
+      var e = byId(id) && V(F(id)), rnd = P.rng('quiz|' + t + '|' + id);        // the same question all day
+      function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(rnd() * (i + 1)), x = a[i]; a[i] = a[j]; a[j] = x; } return a; }
+      var ex = e && e.write && e.speak ? shuffle([e.write, e.speak]).map(function (s) { return { s: s, at: P.findTerm(s, e.term) }; }).filter(function (x) { return x.at; })[0] : null;
+      if (!ex) return null;                                                      // offline and never opened, or the word can't be found in it
+      var same = (e.related || []).filter(function (r) { return r.rel === 'synonym'; }).map(function (r) { return String(r.w).toLowerCase(); });
+      function far(x) { return x.kind !== e.kind ? 2 : x.pos !== e.pos ? 1 : 0; }           // an adjective among adjectives
+      var others = shuffle(uniq.filter(function (x) { return x.id !== e.id && same.indexOf(x.term.toLowerCase()) < 0; }))
+        .sort(function (a, b) { return far(a) - far(b); }).slice(0, 2).map(function (x) { return x.term; });
+      return others.length ? { id: id, before: ex.s.slice(0, ex.at.i), after: ex.s.slice(ex.at.i + ex.at.n), answer: e.term, opts: shuffle([e.term].concat(others)) } : null;
+    }).filter(Boolean);
   }
   function vReview() {
+    var visit = routeSeq;
     return ensureToday().then(function () {
-      // load the full entries the cards and the quiz need: today's review words, saved words, your 12 latest
-      var t = today(), ids = reviewItems().map(function (it) { return it.e.id; });
-      S.history.filter(function (h) { return h.date < t; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; })
-        .forEach(function (h) { if (ids.length < 24 && ids.indexOf(h.id) < 0) ids.push(h.id); });
-      return need(ids);
+      return need(reviewDay().cards.concat(reviewDay().ask));
     }).then(function () {
-      var items = reviewItems(), quiz = quizItems();
+      if (visit !== routeSeq) return;
+      var items = reviewItems(), quiz = quizItems(), answered = reviewDay().quiz || {};
       store.set('reviewed', today()); paintDot(); scheduleSync();
-      var h = '<h1 class="page-title">Review</h1><p class="lede">Before you look, say the meaning and one sentence using it, out loud or in your head.</p>';
-      if (!items.length) {
-        var next = 4 - S.history.length;
-        h += '<p class="empty">Nothing to review today. Each word comes back here 3, 10 and 30 days after it first appears'
-          + (next >= 1 ? ', starting ' + (next === 1 ? 'tomorrow' : 'in ' + next + ' days') : '') + '. Saved words come back here too; words you’ve marked “I used it” don’t need to.</p>';
-      }
-      items.forEach(function (it, i) {
-        var e = V(it.e);
-        h += '<article class="card" data-card="' + i + '"><p class="when">' + it.when + '</p><p class="t">' + esc(e.term) + '</p>'
-          + '<p class="prompt">What does it mean, and what does it go with?</p>'
-          + '<div class="back-side" hidden><p class="m">' + esc(e.meaning) + '</p>'
+      var h = '<h1 class="page-title">Review</h1>';
+      h += items.length ? '<p class="lede">Before you look, say the meaning and one sentence using it, out loud or in your head.</p>'
+        : '<p class="empty">Nothing to review today. A word first comes back here 3 days after its day, then 10 and 30 days later for as long as you know it. Saved words fill the quiet days; words you’ve marked “I used it” don’t need to.</p>';
+      items.forEach(function (it) {
+        var e = V(F(it.id)), full = '<a class="btn" href="#/w/' + e.id + '">Full entry</a>';
+        h += '<article class="card" data-card="' + e.id + '"><p class="when">' + it.when + '</p><p class="t">' + esc(e.term) + '</p>'
+          + '<p class="prompt"' + (it.done ? ' hidden' : '') + '>What does it mean, and what does it go with?</p>'
+          + '<div class="back-side"' + (it.done ? '' : ' hidden') + '><p class="m">' + esc(e.meaning) + '</p>'
           + (e.pairs ? '<p><em>Goes with:</em> ' + esc(e.pairs.slice(0, 3).join(' · ')) + '</p>' : '')
           + (e.speak ? '<p><q>' + markTerm(e.speak, e.term) + '</q></p>' : '') + '</div>'
-          + '<div class="acts"><button class="btn primary" type="button" data-reveal="' + i + '">Show</button>'
-          + '<a class="btn" href="#/w/' + e.id + '" data-from="#/review">Full entry</a></div></article>';
+          + (it.done ? recallNote(it.done, e.id) : '<div class="acts"><button class="btn primary" type="button" data-reveal="' + e.id + '">Show</button>' + full + '</div>') + '</article>';
       });
       if (quiz.length) {
         h += '<h2 class="sub-title">Fill the gap</h2>';
-        quiz.forEach(function (q, i) {
-          h += '<article class="card quiz" data-q="' + i + '"><p class="qs">' + esc(q.before) + '<span class="gap">_____</span>' + esc(q.after) + '</p><div class="qopts">'
+        quiz.forEach(function (q) {
+          h += '<article class="card quiz" data-q="' + q.id + '"><p class="qs">' + esc(q.before) + '<span class="gap">_____</span>' + esc(q.after) + '</p><div class="qopts">'
             + q.opts.map(function (o) { return '<button type="button" class="qopt" data-qa="' + esc(o) + '" data-ok="' + (o === q.answer ? 1 : 0) + '">' + esc(o) + '</button>'; }).join('')
             + '</div></article>';
         });
       }
-      view.innerHTML = h;
+      view.innerHTML = h + '<div id="coming">' + comingHTML() + '</div>';
+      quiz.forEach(function (q) { if (answered[q.id]) showQuiz(view.querySelector('[data-q="' + q.id + '"]'), answered[q.id]); });
     });
+  }
+  function recallNote(st, id) { return '<p class="recall-note">' + recallText(st) + ' <a href="#/w/' + id + '">Full entry</a></p>'; }
+  function reveal(card) {
+    var id = card.dataset.card, acts = card.querySelector('.acts');
+    card.querySelector('.back-side').hidden = false; card.querySelector('.prompt').hidden = true;
+    acts.className = 'acts recall'; acts.setAttribute('role', 'group'); acts.setAttribute('aria-label', 'Did you know it?');
+    acts.innerHTML = '<button class="btn" type="button" data-recall="0">Not yet</button><button class="btn primary" type="button" data-recall="1">Knew it</button><a class="btn" href="#/w/' + id + '">Full entry</a>';
+  }
+  function recall(card, ok) {
+    card.querySelector('.acts').outerHTML = recallNote(setReview(card.dataset.card, ok), card.dataset.card);
   }
   function listHTML(rows) {
     if (!rows.length) return '';
     var used = usedIt();
     return '<ul class="list">' + rows.map(function (r) {
       var e = V(r.e);
-      return '<li><a href="#/w/' + e.id + '" data-from="' + r.from + '"><span class="d">' + esc(r.d) + '</span><span class="t">' + esc(e.term) + '</span>'
+      return '<li><a href="#/w/' + e.id + '"><span class="d">' + esc(r.d) + '</span><span class="t">' + esc(e.term) + '</span>'
         + (used[e.id] ? '<span class="used-tag">' + ICON.check + 'used</span>' : '')
         + '<span class="m">' + esc(e.meaning) + '</span></a></li>';
     }).join('') + '</ul>';
   }
   // ---------- library (saved + archive in two sub-tabs) ----------
-  var libTab = 'saved';
-  function vLibrary(sub) {
+  var libTab = 'saved', libQuery = '';
+  function vLibrary(sub, back) {
     if (sub === 'saved' || sub === 'archive') libTab = sub;
+    if (!back) libQuery = '';
+    function tab(id, name) {
+      var on = libTab === id;
+      return '<button type="button" role="tab" class="sub-tab' + (on ? ' active' : '') + '" data-lib="' + id + '" aria-selected="' + on + '" aria-controls="lib-body">' + name + '</button>';
+    }
+    var visit = routeSeq;
     return ensureToday().then(function () {
-      var h = '<h1 class="page-title">Library</h1>'
-        + '<div class="sub-tabs" id="lib-tabs">'
-        + '<button type="button" class="sub-tab' + (libTab === 'saved' ? ' active' : '') + '" data-lib="saved">Saved</button>'
-        + '<button type="button" class="sub-tab' + (libTab === 'archive' ? ' active' : '') + '" data-lib="archive">Archive</button></div>'
-        + '<div id="lib-body">' + libBody() + '</div>';
-      view.innerHTML = h;
+      if (visit !== routeSeq) return;
+      view.innerHTML = '<h1 class="page-title">Library</h1><div class="sub-tabs" id="lib-tabs" role="tablist" aria-label="Library">' + tab('saved', 'Saved') + tab('archive', 'Archive') + '</div>'
+        + '<div id="lib-body" role="tabpanel">' + libBody() + '</div>';
       if (libTab === 'archive') bindArchiveSearch();
     });
   }
@@ -412,14 +443,14 @@
     favs.sort(function (a, b) { var ra = lastRec(a.id), rb = lastRec(b.id); return (rb ? rb.date : '') < (ra ? ra.date : '') ? -1 : 1; });
     if (!favs.length) return '<p class="empty">Tap the star on any word to keep it here. Saved words also come back in Review on quiet days.</p>';
     return '<p class="lede">' + favs.length + (favs.length === 1 ? ' word' : ' words') + ' saved.</p>' + listHTML(favs.map(function (e) {
-      var r = lastRec(e.id); return { e: e, d: r ? prettyDate(r.date) : '', from: '#/library' };
+      var r = lastRec(e.id); return { e: e, d: r ? prettyDate(r.date) : '' };
     }));
   }
   function libArchiveHTML() {
     var rows = [], seen = {};
     S.history.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).forEach(function (h) {
       var e = byId(h.id); if (!e || seen[h.id]) return; seen[h.id] = 1;
-      rows.push({ e: e, d: prettyDate(h.date), from: '#/library' });
+      rows.push({ e: e, d: prettyDate(h.date) });
     });
     archiveRows = rows;
     var nUsed = rows.filter(function (r) { return usedIt()[r.e.id]; }).length;
@@ -431,26 +462,36 @@
   var archiveRows = [];
   function bindArchiveSearch() {
     var q = document.getElementById('q'); if (!q) return;
-    q.addEventListener('input', function () {
+    function filter() {
+      libQuery = q.value;
       var s = q.value.trim().toLowerCase(), shown = 0;
       [].forEach.call(document.querySelectorAll('#arch li'), function (li, i) {
         var e = V(F(archiveRows[i].e.id)), ok = !s || (e.term + ' ' + e.meaning + ' ' + (e.pairs || []).join(' ')).toLowerCase().indexOf(s) >= 0;
         li.hidden = !ok; if (ok) shown++;
       });
-      document.getElementById('none').hidden = shown > 0;
-    });
+      document.getElementById('none').hidden = shown > 0 || !archiveRows.length;
+    }
+    q.addEventListener('input', filter);
+    if (libQuery) { q.value = libQuery; filter(); }
   }
   function wordList(label, ws) {
     if (!ws || !ws.length) return '';
     return '<p class="wl"><span class="wl-h">' + label + '</span> ' + ws.map(esc).join(', ') + '</p>';
   }
+  function requests() { return (S.profile ? S.profile.requests : store.get('requests', [])) || []; }
+  function saveRequests(list) {
+    if (!S.profile) { store.set('requests', list); return Promise.resolve(); }
+    S.profile.requests = list; return P.kvSet('profile', S.profile);
+  }
   function requestsHTML() {
-    var reqs = (S.profile && S.profile.requests) || store.get('requests', []);
+    var reqs = requests(), seen = {}, skipped = {}, next = false;
     if (!reqs.length) return '';
-    var seen = {}; S.history.forEach(function (h) { seen[h.id] = 1; });
-    return '<ul class="reqs">' + reqs.map(function (r, i) {
-      var e = P.findEntry(DATA, r.term), st = !e ? 'waiting for the next top-up' : seen[e.id] ? 'done' : 'ready: it comes next';
-      return '<li><span class="t">' + esc(r.term) + '</span><span class="st">' + st + '</span><button class="link" type="button" data-unreq="' + i + '" aria-label="Remove ' + esc(r.term) + '">Remove</button></li>';
+    S.history.forEach(function (h) { seen[h.id] = 1; });
+    ((S.profile && S.profile.skipped) || []).forEach(function (id) { skipped[id] = 1; });
+    return '<ul class="reqs">' + reqs.map(function (r) {
+      var e = P.findEntry(DATA, r.term), st = !e ? 'waiting to be written' : seen[e.id] ? 'done' : skipped[e.id] ? 'skipped' : !S.profile ? 'ready: take the level test first' : next ? 'ready' : 'ready: it comes next';
+      if (st.indexOf('ready') === 0) next = true;
+      return '<li><span class="t">' + esc(r.term) + '</span><span class="st">' + st + '</span><button class="link" type="button" data-unreq="' + esc(r.term) + '" aria-label="Remove ' + esc(r.term) + '">Remove</button></li>';
     }).join('') + '</ul>';
   }
   function codeForm() {
@@ -465,9 +506,9 @@
       h += scaleHTML(p);
       var ready = P.stockFor(p, DATA, S.history, R());
       h += '<p class="small">' + (ready >= 14 ? 'About ' + Math.floor(ready / 7) + ' weeks' : ready + (ready === 1 ? ' day' : ' days'))
-        + ' of words ready at your level. New ones are written every day, for every level.</p>';
+        + ' of words ready at your level. New ones are added regularly, for every level.</p>';
       h += '<p class="small">CEFR is the scale TOEFL and IELTS scores map to, from A1 (beginner) to C2. You reach a level when you recognise about 80% of its words; the last cell is the native-speaker range.</p>';
-      h += '<p class="small">Set on ' + esc(prettyDate(p.at.slice(0, 10))) + ' from 20 swipes'
+      h += '<p class="small">Set on ' + esc(prettyDate(p.at.slice(0, 10))) + (p.seeded ? ' from a seed code' : ' from 20 swipes')
         + (p.ratings ? '; tuned by ' + p.ratings + (p.ratings === 1 ? ' rating' : ' ratings') : '') + '. Each “too easy”, “just right” or “too obscure” moves it a little, less as it settles.</p>';
       h += wordList('Know it, don’t use it:', p.targetWords);
       h += '<p><a class="btn primary" href="#/level">Redo the 20 swipes</a></p>';
@@ -475,21 +516,24 @@
       h += '<p>You haven’t taken the level test yet, so daily words follow the default order.</p><p><a class="btn primary" href="#/level">Take the 20-swipe test</a></p>';
     }
     h += '</section>';
-    h += '<section class="set"><h2>Add a word</h2><p class="small">Met a word you want to own? Add it. If it’s already in Aptly it becomes your next word; if not, it is written up in the next daily top-up.</p>'
+    h += '<section class="set"><h2>Add a word</h2><p class="small">Met a word you want to own? Add it. If it’s already in Aptly it becomes your next word; if not, it is written up with the next new words.</p>'
       + '<form class="addw" id="addw"><input type="text" id="addw-in" maxlength="40" placeholder="e.g. perfunctory" autocomplete="off" autocapitalize="none" aria-label="Word or phrase to add"><button class="btn primary" type="submit">Add</button></form>'
       + requestsHTML() + '</section>';
-    var nSeen = S.history.length, nUsed = Object.keys(usedIt()).length, nFav = store.get('favs', []).length;
-    h += '<section class="set"><h2>So far</h2><p class="stats"><span><b>' + nSeen + '</b> ' + (nSeen === 1 ? 'word' : 'words') + '</span><span><b>' + nUsed + '</b> used in real life</span><span><b>' + nFav + '</b> saved</span></p></section>';
-    h += '<section class="set"><h2>Daily alert</h2><p class="small">12:30 PM Riyadh time. Turn it on or off with the bell at the top.</p></section>';
+    var nSeen = S.history.length, nUsed = Object.keys(usedIt()).length, nFav = store.get('favs', []).length, nLearned = P.reviewQueue(S.history, reviews(), today(), {}).learned;
+    h += '<section class="set"><h2>So far</h2><p class="stats"><span><b>' + nSeen + '</b> ' + (nSeen === 1 ? 'word' : 'words') + '</span><span><b>' + nUsed + '</b> used in real life</span>' + (nLearned ? '<span><b>' + nLearned + '</b> learned</span>' : '') + '<span><b>' + nFav + '</b> saved</span></p></section>';
+    h += '<section class="set"><h2>Daily alert</h2><p class="small">' + alertTime() + ', every day. Turn it on or off with the bell at the top.</p></section>';
     // one profile, one code: restores the profile on another device and keeps them in step; the widget follows it
     h += '<section class="set"><h2>Your profile</h2>';
     if (S.code) h += '<p class="small">Profile code:</p><p class="sync-code" id="profile-code">' + esc(X.showCode(S.code)) + '</p>'
-      + '<p class="acts" style="margin-top:10px"><button class="btn" type="button" data-copycode="1">Copy code</button></p>'
-      + '<p class="small muted" id="sync-status">' + esc(syncedText()) + '</p>';
-    h += '<p class="small">Your level, words, favourites, ratings, “used it” marks, requests and skips are kept in this profile. Enter its code on another device and both stay in step; the Home Screen widget follows it too.</p>'
-      + '<p class="small" style="margin-top:16px">Have a code from another device? (An old 5-character seed code works here too.)</p>' + codeForm() + '</section>';
+      + '<p class="small muted" id="sync-status">' + esc(syncedText()) + '</p>'
+      + '<p class="acts"><button class="btn" type="button" data-copycode="1">Copy code</button><button class="link danger" type="button" data-delprofile="ask">Delete from the service</button></p>'
+      + '<div class="confirm" id="del-confirm" role="group" aria-label="Delete this profile?" hidden><p class="small">Deletes this profile from Aptly’s service, for every device that uses its code. Your words and level stay on this device, and no longer sync.</p>'
+      + '<button class="btn danger" type="button" data-delprofile="yes">Delete</button><button class="btn" type="button" data-delprofile="no">Keep it</button></div>'
+      + '<p class="small">Your level, words, reviews, favourites, ratings, “used it” marks, requests and skips are kept in this profile. Enter its code on another device and both stay in step; the Home Screen widget follows it too.</p>';
+    else h += '<p class="small">Your profile is only on this device. Turn on sync to get a code that restores it on another device and keeps them in step.</p><p class="acts"><button class="btn" type="button" data-synccode="1">Turn on sync</button></p>';
+    h += '<p class="small" style="margin-top:16px">Have a code from another device? (An old 5-character seed code works here too.)</p>' + codeForm() + '</section>';
     h += '<section class="set"><h2>On iPhone</h2><p class="small">Safari and the Home Screen app keep separate data. Enter your profile code in both and they share one profile.</p></section>';
-    h += '<p class="small muted">Your profile is kept at Aptly’s alert service under its code, with no name attached, so it can follow you between devices. Its level and requested words also tell the daily top-up which levels to write for.</p>';
+    if (S.code) h += '<p class="small muted">Your profile is kept at Aptly’s alert service under its code, with no name attached, so it can follow you between devices. Its level and requested words also guide which new words are written.</p>';
     h += '<details class="credits small muted"><summary>Version ' + VERSION + ' &middot; Sources and licences</summary>'
       + '<p>Aptly is free. Its words are written in-house; facts and scores come from these open sources:</p><ul>' + CREDITS.map(function (c) { return '<li>' + c + '</li>'; }).join('') + '</ul></details>';
     view.innerHTML = h;
@@ -511,7 +555,7 @@
       + '<p class="small">Two of the 20 are made-up words, as in real vocabulary tests. Claiming to know one lowers your level a little, to allow for guessing.</p>'
       + '<p class="acts"><button class="btn primary" type="button" data-test="start">Start</button>'
       + (redo ? '<a class="btn" href="#/profile">Cancel</a>' : '<button class="btn" type="button" data-test="skip">Not now</button>') + '</p>'
-      + (redo || !syncReady() ? '' : '<p class="small" style="margin-top:22px"><b>Already use Aptly on another device?</b> Enter your profile code instead of taking the test.</p>' + codeForm())
+      + (redo ? '' : '<p class="small" style="margin-top:22px"><b>Already use Aptly on another device?</b> Enter your profile code instead of taking the test.</p>' + codeForm())
       + '</div>';
   }
   function vLevelDeck() {
@@ -532,6 +576,7 @@
     return (b && b.uk) || c.w;
   }
   function nextCard() {
+    if (!T) return;                       // you quit while the last card was still moving
     if (P.testDone(T.st)) return finishTest();
     T.card = P.testNextCard(T.st, CAL);
     var n = T.st.trials.length + 1, w = cardWord(T.card);
@@ -586,7 +631,7 @@
     else prof.requests = store.get('requests', []);
     T = null; document.body.classList.remove('deck-open');
     P.kvSet('profile', prof).then(reload).then(function () {
-      sendProfile();
+      scheduleSync();
       var fk = prof.fakes, claimed = prof.fakesClaimed;
       var h = '<p class="kicker"><span>Your level</span></p><h1 class="page-title">Done</h1>' + scaleHTML(prof);
       h += '<p class="small">' + (hadToday ? 'Today’s word stays as it is; your new level starts tomorrow.' : 'Your first word at this level is ready now.')
@@ -598,14 +643,24 @@
       view.innerHTML = h; window.scrollTo(0, 0);
     });
   }
-  function vLevel() { return loadCal().then(function () { T = null; vLevelIntro(); }); }
+  function vLevel() { var visit = routeSeq; return loadCal().then(function () { if (visit !== routeSeq) return; T = null; vLevelIntro(); }); }
 
   // ---------- the profile, live on every device that uses its code (assets/sync.js, push/worker.js /p/<code>) ----------
   // This device keeps working on its own copy; a sync sends what changed here, the service merges it with what changed
   // elsewhere (the later change of each thing wins) and sends the whole profile back, which is then written here.
-  // It runs a moment after every change, when the app comes to the front, and when the app starts.
-  var X = window.AptlySync, SYNC = { busy: false, again: false, timer: null, last: store.get('syncLast', 0), error: null };
-  function sendProfile() { scheduleSync(); }                     // the old name, kept for the places that change things
+  // It runs a moment after every change, when the app comes to the front, and when the app starts. Nothing this device
+  // knows is dropped because the service's answer lacks it (its storage can be a minute behind): it is sent again.
+  // "Delete from the service" turns the sync off (wotd:syncOff); the words and the level stay on this device.
+  var X = window.AptlySync, SYNC = { busy: false, run: null, again: false, timer: null, last: store.get('syncLast', 0), error: null, fails: 0, repairs: 0 };
+  function api(path, body) {
+    return fetch(PUSH.worker_url.replace(/\/$/, '') + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          if (r.ok || (r.status === 410 && j.deleted)) return j;
+          throw new Error('the profile service answered ' + r.status);
+        });
+      }, function () { throw new Error('the profile service can’t be reached'); });
+  }
   function localState() {
     var ratings = {};
     try {
@@ -614,11 +669,12 @@
         if (k && k.indexOf('wotd:r:') === 0) { var v = JSON.parse(localStorage.getItem(k)); if (v) ratings[k.slice(7)] = v; }
       }
     } catch (_) {}
-    return { profile: S.profile, history: S.history, region: R(), favs: store.get('favs', []), ratings: ratings, usedIt: usedIt(),
+    return { profile: S.profile, history: S.history, region: R(), favs: store.get('favs', []), ratings: ratings, usedIt: usedIt(), reviews: reviews(),
       reviewed: store.get('reviewed', null), requests: store.get('requests', []) };
   }
   function syncBase() { return store.get('syncBase', null) || { synced: false, entries: {} }; }
-  function syncReady() { return !!(PUSH && PUSH.worker_url && S.code && DATA && X); }
+  function serviceReady() { return !!(PUSH && DATA && X); }
+  function syncReady() { return serviceReady() && !!S.code; }
   function relevelFn(p) { P.migrate(p); return P.relevel(p, DATA); }
   // force: also when nothing changed here (to fetch what changed on the other devices)
   function scheduleSync(ms, force) {
@@ -628,25 +684,46 @@
   }
   function syncNow() {
     if (!syncReady()) return Promise.resolve();
-    if (SYNC.busy) { SYNC.again = true; return Promise.resolve(); }
-    SYNC.busy = true;
-    var base = syncBase(), now0 = Date.now(), st0 = localState(), sent = X.diff(X.values(st0, base, now0), base, now0);
-    var sentBase = { synced: base.synced, entries: X.merge(base.entries, sent) }, code = S.code;
-    return fetch(PUSH.worker_url.replace(/\/$/, '') + '/p/' + code, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ entries: sent, meta: X.meta(st0, sentBase.entries) }) })
-      .then(function (r) { if (!r.ok) throw new Error('The profile service answered ' + r.status); return r.json(); })
-      .then(function (res) {
-        if (code !== S.code) return;                                       // the code was changed meanwhile
-        // what changed here while the request was out is not lost: it goes on top, and out with the next sync
-        var now1 = Date.now(), cur = localState(), during = X.diff(X.values(cur, sentBase, now1), sentBase, now1);
-        var fin = X.merge(res.entries || {}, during), st = X.apply(fin, relevelFn), fb = { synced: true, entries: fin };
-        var differs = !X.same(X.values(st, fb, now1), X.values(cur, fb, now1));
-        store.set('syncBase', fb); SYNC.last = Date.now(); store.set('syncLast', SYNC.last); SYNC.error = null;
-        if (Object.keys(during).length) SYNC.again = true;
-        if (differs) return writeState(st).then(function () { if (!T) route(); });
-      })
-      .catch(function (e) { SYNC.error = String(e && e.message || e); })
-      .then(function () { SYNC.busy = false; paintSync(); if (SYNC.again) { SYNC.again = false; scheduleSync(300, true); } });
+    if (SYNC.busy) { SYNC.again = true; return SYNC.run; }
+    SYNC.busy = true; clearTimeout(SYNC.timer);
+    var base = syncBase(), now0 = Date.now(), st0 = localState(), again = {}, code = S.code;
+    (base.resend || []).forEach(function (k) { if (base.entries[k]) again[k] = base.entries[k]; });      // what the last answer lacked
+    var sent = X.merge(again, X.diff(X.values(st0, base, now0), base, now0));
+    var known = { synced: base.synced, entries: X.merge(base.entries, sent) };
+    SYNC.run = api('/p/' + code, { entries: sent, meta: X.meta(st0, known.entries) }).then(function (res) {
+      if (code !== S.code) return;                                       // the code was changed meanwhile
+      if (res.deleted) return stopSync().then(function () { toast('This profile was deleted at the service. Your words and level are still on this device.'); });
+      // what changed here while the request was out is not lost: it goes on top, and out with the next sync
+      var got = res.entries || {}, now1 = Date.now(), cur = localState(), during = X.diff(X.values(cur, known, now1), known, now1);
+      var lost = Object.keys(X.missing(known.entries, got)).filter(function (k) { return (res.ignored || []).indexOf(k) < 0; });
+      var fin = X.merge(X.merge(got, known.entries), during), st = X.apply(fin, relevelFn), fb = { synced: true, entries: fin };
+      if (lost.length) fb.resend = lost;
+      var differs = !X.same(X.values(st, fb, now1), X.values(cur, fb, now1));
+      store.set('syncBase', fb); SYNC.last = Date.now(); store.set('syncLast', SYNC.last); SYNC.error = null; SYNC.fails = 0;
+      SYNC.repairs = lost.length ? SYNC.repairs + 1 : 0;
+      if (Object.keys(during).length || (lost.length && SYNC.repairs <= 3)) SYNC.again = true;
+      if (differs) return writeState(st).then(rerender);
+    }).catch(function (e) { SYNC.error = String(e && e.message || e); SYNC.fails++; }).then(function () {
+      SYNC.busy = false; paintSync();
+      if (SYNC.again && !SYNC.error) { SYNC.again = false; scheduleSync(1500, true); }        // the service stores a profile at most once a second
+      else if (SYNC.error && SYNC.fails < 5 && !document.hidden) { SYNC.timer = setTimeout(syncNow, 8000 * Math.pow(2, SYNC.fails - 1)); }     // 8 s, 16 s, 32 s, 64 s
+    });
+    return SYNC.run;
+  }
+  // stop keeping this profile at the service: you deleted it there, here or on another device
+  function stopSync() {
+    clearTimeout(SYNC.timer); SYNC.again = false; SYNC.last = 0; SYNC.error = null;
+    store.set('syncOff', true); store.del('syncBase'); store.del('syncLast'); S.code = null;
+    return P.kvSet('code', null).then(function () { if (pageOf() === 'profile') route({ keep: true }); });
+  }
+  function startSync() {
+    store.del('syncOff'); store.set('syncBase', { synced: false, entries: {} });
+    return ensureCode().then(function () { scheduleSync(0, true); route({ keep: true }); });
+  }
+  function deleteProfile() {
+    if (!syncReady()) { toast('The profile service can’t be reached right now. Try again in a moment.'); return Promise.resolve(); }
+    return api('/p/' + S.code + '/delete', {}).then(function (r) { if (!r.deleted) throw new Error(); return stopSync(); })
+      .then(function () { toast('Deleted. Your words and level are still on this device.'); }, function () { toast('It could not be deleted right now. Try again in a moment.'); });
   }
   // write a synced profile into this device's storage
   function writeState(st) {
@@ -661,7 +738,7 @@
       if (!o || o.id !== h.id || o.no !== h.no || o.day !== h.day || o.theta !== h.theta || o.region !== h.region)
         ops.push(P.historyAdd({ date: h.date, id: h.id, no: h.no, day: h.day, theta: h.theta, region: h.region }));
     });
-    store.set('favs', st.favs); store.set('usedIt', st.usedIt);
+    store.set('favs', st.favs); store.set('usedIt', st.usedIt); store.set('rev', st.reviews);
     if (st.reviewed) store.set('reviewed', st.reviewed); else store.del('reviewed');
     if (!st.profile) store.set('requests', st.requests);
     var keep = {}; Object.keys(st.ratings).forEach(function (id) { keep[id] = 1; store.set('r:' + id, st.ratings[id]); });
@@ -674,6 +751,7 @@
   }
   // this device's profile code: kept in IndexedDB; a profile from before the sync had it in the profile itself
   function ensureCode() {
+    if (store.get('syncOff', false)) { S.code = null; return Promise.resolve(); }
     return P.kvGet('code').then(function (c) {
       if (!c) { c = (S.profile && S.profile.code) || X.newCode(); return P.kvSet('code', c).then(function () { return c; }); }
       return c;
@@ -688,24 +766,23 @@
     });
     if (!/^[a-z0-9]{8,40}$/.test(c)) { toast('Enter the profile code as shown on your other device.'); return Promise.resolve(); }
     if (c === S.code) { toast('This device already uses that profile.'); return Promise.resolve(); }
-    if (!syncReady()) { toast('The profile service can’t be reached right now. Try again in a moment.'); return Promise.resolve(); }
-    return fetch(PUSH.worker_url.replace(/\/$/, '') + '/p/' + c).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(function (res) {
-        if (!res.entries || !Object.keys(res.entries).length) { toast('No profile has that code. Check it and try again.'); return; }
-        // today's word on this device was drawn without the profile: draw it again from the profile
-        return P.historyDelete(today()).then(function () { return P.kvSet('code', c); }).then(function () {
-          S.code = c; store.set('syncBase', { synced: false, entries: {} });
-          return reload().then(syncNow).then(function () {
-            route();
-            toast(SYNC.error ? 'Profile code set. It will sync once the service can be reached.' : 'Profile restored. This device now shares it, and stays in step with the others.');
-          });
-        });
-      })
-      .catch(function () { toast('The profile service can’t be reached right now. Try again in a moment.'); });
+    if (!serviceReady()) { toast('The profile service can’t be reached right now. Try again in a moment.'); return Promise.resolve(); }
+    return api('/p/' + c).then(function (res) {
+      if (res.deleted) { toast('That profile was deleted.'); return; }
+      if (!res.entries || !Object.keys(res.entries).length) { toast('No profile has that code. Check it and try again.'); return; }
+      // today's word on this device was drawn without the profile: draw it again from the profile
+      return P.historyDelete(today()).then(function () { return P.kvSet('code', c); }).then(function () {
+        S.code = c; store.del('syncOff'); store.del('revDay'); store.set('syncBase', { synced: false, entries: {} });
+        return reload().then(syncNow).then(function () { return syncBase().synced ? null : syncNow(); });      // the first may have been one already under way for the old code
+      }).then(function () {
+        route();
+        toast(SYNC.error ? 'Profile code set. It will sync once the service can be reached.' : 'Profile restored. This device now shares it, and stays in step with the others.');
+      });
+    }).catch(function () { toast('The profile service can’t be reached right now. Try again in a moment.'); });
   }
   function paintSync() { var el = document.getElementById('sync-status'); if (el) el.textContent = syncedText(); }
   function syncedText() {
-    if (!syncReady()) return 'Sync is off: the profile service can’t be reached.';
+    if (!syncReady()) return 'Not synced: the profile service can’t be reached right now.';
     if (SYNC.error && !SYNC.last) return 'Not synced yet: ' + SYNC.error + '.';
     if (!SYNC.last) return 'Not synced yet.';
     var min = Math.round((Date.now() - SYNC.last) / 60000);
@@ -713,93 +790,101 @@
   }
 
   // ---------- seed (portable jump-start) ----------
-  // An old 5-character seed code (theta + region + that day's word index), still accepted by the profile code field.
+  // An old 5-character seed code (level x 10 in base 36, variety, that day's word), still accepted by the profile code field.
   function decodeSeed(code) {
-    if (!code || !DATA) return null;
-    code = code.replace(/[^A-Z0-9]/gi, '').toUpperCase();
-    if (code.length !== 5) return null;
-    var th = parseInt(code.slice(0, 2), 36);
-    var rBit = code[2];
-    var wIdx = parseInt(code.slice(3, 5), 36);
-    if (isNaN(th) || isNaN(wIdx)) return null;
-    var theta = th / 10;
-    var region = rBit === '1' ? 'uk' : 'us';
-    var entry = DATA.entries[wIdx] || null;
-    return { theta: theta, region: region, wordId: entry ? entry.id : null, wordIdx: wIdx };
+    code = String(code || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    if (!DATA || code.length !== 5) return null;
+    var theta = parseInt(code.slice(0, 2), 36) / 10, entry = DATA.entries[parseInt(code.slice(3), 36)];
+    if (!(theta >= 0 && theta <= P.BANDS) || !/[01]/.test(code[2]) || !entry) return null;
+    return { theta: theta, region: code[2] === '1' ? 'uk' : 'us', wordId: entry.id };
   }
-
   function applySeed(code) {
-    var d = decodeSeed(code);
+    var d = decodeSeed(code), t = today(), had = histOn(t);
     if (!d) return Promise.resolve(false);
-    // Build a minimal profile at the decoded theta
-    var p = S.profile || P.testResult(P.testStart());    // base profile structure
+    var p = S.profile || P.testResult(P.testStart());
     // the seed is the new starting point: ratings are counted from here (see P.setRating)
-    p.theta = p.theta0 = p.edge = d.theta; p.sigma = p.sigma0 = 1; p.rated = []; p.seeded = today(); p.at = today();
-    S.settings.region = d.region;
-    S.profile = p;
-    // Record today's word as seen so the app shows it
-    var promises = [
-      P.kvSet('profile', p),
-      P.kvSet('settings', S.settings),
-    ];
-    if (d.wordId) {
-      var rec = { id: d.wordId, date: today() };
-      promises.push(P.historyAdd(rec));
-    }
-    return Promise.all(promises).then(reload).then(function () { sendProfile(); return true; });
+    p.theta = p.theta0 = p.edge = d.theta; p.sigma = p.sigma0 = 1; p.rated = []; p.seeded = t; p.at = t;
+    S.settings.region = d.region; S.profile = p;
+    return Promise.all([P.kvSet('profile', p), P.kvSet('settings', S.settings),
+      P.historyAdd({ date: t, id: d.wordId, no: had ? had.no : S.history.length + 1, day: P.dayNumber(DATA.start, t), theta: d.theta, region: d.region })])
+      .then(reload).then(function () { scheduleSync(); return true; });
   }
-
-  // Cloud sync (history, favourites and ratings across devices) is parked: the seed code covers moving to a new
-  // device. The full version is in git history (added in 4aa493f) if it comes back; the alert worker still has its /sync routes.
 
   // ---------- router ----------
-  var routeSeq = 0;
-  function route() {
+  // Every page you open in the app gets { n: how many of Aptly's pages are behind it, tab: the tab it was opened from }
+  // in the browser's history, so Back goes to the page you came from (a word, a search in the Library, Review), at the
+  // place you left it.
+  var TABS = ['today', 'review', 'library', 'profile'], NAMES = { review: 'Review', library: 'Library', profile: 'Profile', level: 'Find your level' };
+  var routeSeq = 0, here = { n: 0, tab: 'today' }, places = {}, shownHash = '';
+  function hashParts() { return location.hash.replace(/^#\/?/, '').split('/'); }
+  function pageOf() { return hashParts()[0] || 'today'; }
+  function remember(st, url) { here = st; try { history.replaceState(st, '', url); } catch (_) {} }
+  function onHash() {
+    var st = history.state, back = !!(st && typeof st.n === 'number'), page = pageOf();
+    if (back) here = st; else remember({ n: here.n + 1, tab: TABS.indexOf(page) >= 0 ? page : here.tab });
+    shownHash = location.hash;
+    route({ moved: true, y: back ? places[shownHash] || 0 : 0, back: back });
+  }
+  // opts: moved (you went to this page), y (where to scroll), back, keep (the same page again: same place, no animation)
+  function route(opts) {
     if (!DATA) return;
-    var my = ++routeSeq;
-    var h = location.hash.replace(/^#\/?/, ''), tab = h.split('/')[0] || 'today';
-    if (synth) synth.cancel();
+    opts = opts || {};
+    var my = ++routeSeq, parts = hashParts(), tab = parts[0] || 'today', y = opts.keep ? window.scrollY : opts.y || 0, p;
+    var moved = { saved: 'library/saved', archive: 'library/archive', settings: 'profile' }[tab];      // addresses from earlier versions
+    if (moved) { remember({ n: here.n, tab: moved.split('/')[0] }, '#/' + moved); shownHash = location.hash; return route(opts); }
+    if (synth && !opts.keep) synth.cancel();
     if (tab !== 'level') { T = null; document.body.classList.remove('deck-open'); }
+    view.classList.toggle('still', !!opts.keep);
+    document.title = NAMES[tab] ? NAMES[tab] + ' \u00b7 Aptly' : 'Aptly';
     // untested users now land on today with a subtle nudge instead of being redirected to #/level
-    var p;
-    if (tab === 'w') p = vWord(decodeURIComponent(h.split('/')[1] || ''));
+    if (tab === 'w') { var id = ''; try { id = decodeURIComponent(parts[1] || ''); } catch (_) {} p = vWord(id); }
     else if (tab === 'review') p = vReview();
-    else if (tab === 'library') p = vLibrary(h.split('/')[1]);
-    else if (tab === 'saved') { location.replace('#/library/saved'); return; }
-    else if (tab === 'archive') { location.replace('#/library/archive'); return; }
+    else if (tab === 'library') p = vLibrary(parts[1], opts.back || opts.keep);
     else if (tab === 'profile') p = vProfile();
-    else if (tab === 'settings') { location.replace('#/profile'); return; }
     else if (tab === 'level') p = vLevel();
     else { tab = 'today'; p = vToday(); }
-    var cur = tab === 'w' ? (sessionStorage.getItem('wotd-back') || '#/library').replace('#/', '') : tab === 'level' ? 'profile' : tab;
+    var cur = tab === 'w' ? here.tab : tab === 'level' ? 'profile' : tab;
     [].forEach.call(document.querySelectorAll('.tabs a'), function (a) {
       if (a.dataset.tab === cur) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
-    window.scrollTo(0, 0);
-    Promise.resolve(p).then(function () { if (my === routeSeq) paintDot(); }).catch(function (err) {
-      if (my === routeSeq) view.innerHTML = '<p class="empty">Something went wrong loading this page. Close Aptly and open it again.</p>';
+    Promise.resolve(p).then(function () {
+      if (my !== routeSeq) return;
+      window.scrollTo(0, y); paintDot();
+      if (opts.moved) view.focus({ preventScroll: true });               // so a screen reader starts at the new page
+    }).catch(function (err) {
+      if (my === routeSeq) view.innerHTML = '<p class="empty">Something went wrong loading this page.</p><p class="acts"><button class="btn" type="button" data-reload="1">Try again</button></p>';
       if (window.console) console.error(err);
     });
   }
+  // the same page again after something changed underneath it (a new day, another device), but never while you are in
+  // the middle of something: the level test, typing, or a review card you have opened and not answered
+  function rerender() {
+    var a = document.activeElement, page = pageOf();
+    if (T || page === 'level' || (a && a.tagName === 'INPUT' && view.contains(a) && a.value)) return;
+    if (page === 'review' && view.querySelector('[data-recall]')) return;
+    route({ keep: true });
+  }
   function paintDot() {
     var dot = document.getElementById('review-dot');
-    if (dot) dot.hidden = !(DATA && store.get('reviewed', '') !== today() && reviewItems().length);
+    if (dot) dot.hidden = !(DATA && store.get('reviewed', '') !== today() && reviewItems().some(function (it) { return !it.done; }));
   }
 
   // ---------- interactions (one delegated listener) ----------
   view.addEventListener('click', function (ev) {
     var t = ev.target.closest('button, a'); if (!t) return;
     var d = t.dataset;
+    if (t.classList.contains('back')) { if (here.n > 0) { ev.preventDefault(); history.back(); } return; }
     if (d.say) { speak(d.say, t); return; }
     if (d.ans) { answer(d.ans); return; }
     if (d.test === 'start') { T = { st: P.testStart(), card: null, busy: false }; vLevelDeck(); return; }
-    if (d.test === 'skip') { store.set('skipTest', true); location.hash = '#/today'; return; }
+    if (d.test === 'skip') { location.hash = '#/today'; return; }
     if (d.test === 'quit') { ev.preventDefault(); T = null; document.body.classList.remove('deck-open'); if (S.profile) location.hash = '#/profile'; else route(); return; }
     if (d.test === 'undo') { if (T && !T.busy && T.st.trials.length) { P.testUndo(T.st); nextCard(); } return; }
     if (d.region) { setRegion(d.region, t); return; }
     if (d.lib) {
       libTab = d.lib;
-      [].forEach.call(document.querySelectorAll('.sub-tab'), function (b) { b.classList.toggle('active', b.dataset.lib === libTab); });
+      [].forEach.call(document.querySelectorAll('.sub-tab'), function (b) { var on = b.dataset.lib === libTab; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); });
+      remember(here, '#/library/' + libTab); shownHash = location.hash; libQuery = '';       // so Back returns to this tab
       var body = document.getElementById('lib-body'); if (body) { body.innerHTML = libBody(); if (libTab === 'archive') bindArchiveSearch(); }
       return;
     }
@@ -819,10 +904,19 @@
     if (d.skipwhy) { skip(d.skipid, d.skipwhy, !!d.skiptoday); return; }
     if (d.rate) { rate(t); return; }
     if (d.freq) { toast(d.freq); return; }
-    if (d.unreq != null) { removeRequest(+d.unreq); return; }
+    if (d.unreq != null) { removeRequest(d.unreq); return; }
+    if (d.recall != null) { recall(t.closest('.card'), d.recall === '1'); return; }
+    if (d.bell) { ev.stopPropagation(); alertFromToday(t); return; }
+    if (d.bellno) { store.set('alertNo', today()); var line = t.closest('.alert-line'); if (line) line.remove(); return; }
+    if (d.synccode) { startSync(); return; }
+    if (d.delprofile) {
+      if (d.delprofile === 'yes') { t.disabled = true; deleteProfile().then(function () { t.disabled = false; }); return; }
+      var box = document.getElementById('del-confirm'); if (box) { box.hidden = d.delprofile !== 'ask'; if (!box.hidden) box.querySelector('button').focus(); }
+      return;
+    }
+    if (d.reload) { location.reload(); return; }
     if (d.qa != null) { quizAnswer(t); return; }
-    if (d.reveal != null) { var card = t.closest('.card'); card.querySelector('.back-side').hidden = false; card.querySelector('.prompt').hidden = true; t.remove(); return; }
-    if (d.from) sessionStorage.setItem('wotd-back', d.from);
+    if (d.reveal != null) { reveal(t.closest('.card')); return; }
   });
   view.addEventListener('submit', function (ev) {
     if (ev.target.id === 'code-import') {
@@ -833,7 +927,7 @@
     }
     if (ev.target.id !== 'addw') return;
     ev.preventDefault();
-    var inp = document.getElementById('addw-in'), term = inp.value.trim().replace(/\s+/g, ' ');
+    var inp = document.getElementById('addw-in'), term = inp.value.trim().replace(/\s+/g, ' ').replace(/[‘’]/g, "'");     // phones type a curly apostrophe
     if (!term || !/^[a-zA-Z' -]{2,40}$/.test(term)) { toast('Type a single word or a short phrase.'); return; }
     addRequest(term); inp.value = '';
   });
@@ -843,16 +937,15 @@
     S.settings.region = r;
     P.kvSet('settings', S.settings).then(function () {
       [].forEach.call(btn.parentNode.children, function (b) { b.setAttribute('aria-pressed', String(b.dataset.region === r)); });
-      sendProfile();
-      var tab = (location.hash.replace(/^#\/?/, '').split('/')[0] || 'today');
-      if (tab === 'profile') vProfile();
+      scheduleSync();
+      if (pageOf() === 'profile') route({ keep: true });
       toast(r === 'uk' ? 'British English: spellings, pronunciation and phrases now follow British usage.' : 'American English: spellings, pronunciation and phrases now follow American usage.');
     });
   }
   function toggleUsed(id, btn) {
     var u = usedIt();
     if (u[id]) delete u[id]; else u[id] = today();
-    store.set('usedIt', u); sendProfile();
+    store.set('usedIt', u); scheduleSync();
     btn.classList.toggle('on', !!u[id]); btn.setAttribute('aria-pressed', String(!!u[id]));
     btn.querySelector('span').textContent = u[id] ? 'Used it ' + prettyDate(u[id]) : 'I used it';
     if (u[id]) toast('Nice. That’s ' + Object.keys(u).length + (Object.keys(u).length === 1 ? ' word' : ' words') + ' you’ve put to use. It leaves the review list.');
@@ -861,7 +954,8 @@
   // A 1080 x 1350 card (fits Instagram, WhatsApp and LinkedIn): the word, pronunciation, meaning and one example.
   // It is drawn as soon as an entry is shown, so tapping Share can hand the picture over at once (iPhones only allow
   // sharing files straight after a tap).
-  var CARDS = {};
+  var CARDS = {}, cardTimer = null;
+  function cardSoon(id) { clearTimeout(cardTimer); cardTimer = setTimeout(function () { cardImage(id); }, 700); }      // after the page has settled
   function wrap(ctx, text, maxW) {
     var words = String(text).split(/\s+/), lines = [], line = '';
     words.forEach(function (w) {
@@ -954,47 +1048,50 @@
   function skip(id, why, isToday) {
     var p = S.profile; if (!p) return;
     p.skipped = (p.skipped || []).filter(function (x) { return x !== id; }).concat([id]);
-    if (why === 'know') P.setRating(p, DATA, id, 'easy');            // "I already use it" counts as "too easy"
+    if (why === 'know') { store.set('r:' + id, 'easy'); P.setRating(p, DATA, id, 'easy'); }       // "I already use it" counts as "too easy"
     P.kvSet('profile', p).then(function () { return isToday ? P.historyDelete(today()) : null; }).then(reload).then(function () {
-      sendProfile();
+      scheduleSync();
       if (isToday) { toast('Skipped. Here’s another word for today.'); route(); }
-      else toast('Skipped. It won’t come as a daily word.');
+      else { toast('Skipped. It won’t come back.'); route({ keep: true }); }
     });
   }
   function addRequest(term) {
-    var e = P.findEntry(DATA, term), p = S.profile;
-    var list = (p ? p.requests : store.get('requests', [])) || [];
+    var e = P.findEntry(DATA, term), p = S.profile, list = requests();
     if (list.some(function (r) { return r.term.toLowerCase() === term.toLowerCase(); })) { toast('Already on your list.'); return; }
-    list.push({ term: term, at: today() });
-    var save = p ? (p.requests = list, P.kvSet('profile', p)) : (store.set('requests', list), Promise.resolve());
-    save.then(reload).then(function () {
-      sendProfile();
+    if (e && p) p.skipped = (p.skipped || []).filter(function (id) { return id !== e.id; });       // asking for a word takes back an earlier skip
+    saveRequests(list.concat([{ term: term, at: today() }])).then(reload).then(function () {
+      scheduleSync();
       var seen = e && S.history.some(function (h) { return h.id === e.id; });
-      toast(!e ? 'Added. It will be written up in the next daily top-up, then come as a daily word.' : seen ? 'You’ve had that one already; it’s in your Library.' : 'It’s in Aptly: it will be your next daily word.');
-      vProfile();
+      toast(!e ? 'Added. It will be written up with the next new words, then come as a daily word.' : seen ? 'You’ve had that one already; it’s in your Library.'
+        : p ? 'It’s in Aptly: it will be your next daily word.' : 'It’s in Aptly. Take the level test and it comes first.');
+      route({ keep: true });
     });
   }
-  function removeRequest(i) {
-    var p = S.profile, list = (p ? p.requests : store.get('requests', [])) || [];
-    list.splice(i, 1);
-    var save = p ? (p.requests = list, P.kvSet('profile', p)) : (store.set('requests', list), Promise.resolve());
-    save.then(reload).then(function () { sendProfile(); vProfile(); });
+  function removeRequest(term) {
+    saveRequests(requests().filter(function (r) { return r.term !== term; })).then(reload).then(function () { scheduleSync(); route({ keep: true }); });
   }
   function quizAnswer(btn) {
-    var card = btn.closest('.quiz'); if (card.classList.contains('done')) return;
-    card.classList.add('done');
-    [].forEach.call(card.querySelectorAll('.qopt'), function (b) { if (b.dataset.ok === '1') b.classList.add('right'); });
-    if (btn.dataset.ok !== '1') btn.classList.add('wrong');
-    var gap = card.querySelector('.gap'), ok = card.querySelector('.qopt.right');
+    var card = btn.closest('.quiz'), id = card.dataset.q; if (card.classList.contains('done')) return;
+    var day = reviewDay(); day.quiz = day.quiz || {}; day.quiz[id] = btn.dataset.qa; store.set('revDay', day);
+    setReview(id, btn.dataset.ok === '1');
+    showQuiz(card, btn.dataset.qa);
+  }
+  function showQuiz(card, chosen) {
+    var ok = null; card.classList.add('done');
+    [].forEach.call(card.querySelectorAll('.qopt'), function (b) {
+      if (b.dataset.ok === '1') { b.classList.add('right'); ok = b; } else if (b.dataset.qa === chosen) b.classList.add('wrong');
+      b.disabled = true;
+    });
+    var gap = card.querySelector('.gap'), good = ok && ok.dataset.qa === chosen;
     gap.textContent = ok ? ok.dataset.qa : ''; gap.classList.add('filled');
+    var st = reviews()[card.dataset.q];
+    card.insertAdjacentHTML('beforeend', '<p class="recall-note">' + (good ? 'Right. ' : 'Not this time. ') + (st ? recallText(st).replace('Good. ', '') : '') + '</p>');
   }
   function rate(t) {
     var r = t.dataset.rate, eid = t.dataset.id, was = store.get('r:' + eid, null), now = was === r ? null : r;
     if (now) store.set('r:' + eid, now); else store.del('r:' + eid);
-   
     [].forEach.call(t.parentNode.children, function (b) { b.setAttribute('aria-pressed', String(b.dataset.rate === now)); });
-    if (PUSH && PUSH.worker_url) fetch(PUSH.worker_url.replace(/\/$/, '') + '/rate', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ client: clientId(), id: eid, rating: now || 'none' }) }).catch(function () {});
+    if (PUSH) api('/rate', { client: clientId(), id: eid, rating: now || 'none' }).catch(function () {});
     if (!S.profile) return;
     // one rating per word counts: setting, changing or removing it recomputes the level from the start
     var before = P.effectiveEdge(S.profile);
@@ -1017,30 +1114,47 @@
   function topDate() { document.getElementById('top-date').textContent = prettyDate(today(), false).replace(/^(\w+) (\d+)$/, '$2 $1'); }
   var shownDate = null;
   // the index is fetched again when the app comes back after a few hours or on a new day, so new words show up
-  var loadedAt = 0;
+  var loadedAt = 0, loadedText = '', started = false;
   function loadIndex() {
-    return fetch('words.json', { cache: 'no-cache' }).then(function (r) { return r.json(); }).then(function (d) {
-      DATA = d; IDX = null; loadedAt = Date.now();
+    return fetch('words.json', { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('words.json: ' + r.status); return r.text(); }).then(function (t) {
+      var d = t === loadedText ? null : JSON.parse(t);
+      if (d && !(d.entries && d.entries.length)) throw new Error('words.json is empty');
+      loadedAt = Date.now(); if (!d) return;
+      loadedText = t; DATA = d; IDX = null;
       Object.keys(FULL).forEach(function (id) { var e = byId(id); if (!e || e.h !== FULL[id]._h) delete FULL[id]; });
     });
   }
+  function stateKey() { return JSON.stringify([shownDate, loadedText.length, DATA.count, S.profile, S.history, S.settings]); }
+  // back from the background: the page is shown again only if something changed (a new day, new words, another device)
   function refresh() {
-    var stale = Date.now() - loadedAt > 3 * 3600e3 || today() !== shownDate;
+    var stale = Date.now() - loadedAt > 3 * 3600e3 || today() !== shownDate, before = stateKey();
     (stale ? loadIndex().catch(function () {}) : Promise.resolve()).then(reload).then(function () {
-      var d = today(); if (d !== shownDate) { shownDate = d; topDate(); }
-      var tab = (location.hash.replace(/^#\/?/, '').split('/')[0] || 'today');
-      if (tab !== 'level') route();
-    });
+      if (today() !== shownDate) { shownDate = today(); topDate(); }
+      if (stateKey() !== before) rerender(); else paintDot();
+    }).catch(function (err) { if (window.console) console.error(err); });
   }
-  window.addEventListener('hashchange', route);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden && DATA) { refresh(); scheduleSync(400, true); } });
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';       // route() puts you back where you were
+  window.addEventListener('scroll', function () { if (!T) places[shownHash] = window.scrollY; }, { passive: true });
+  window.addEventListener('hashchange', onHash);
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden || !started) return;
+    refresh(); if (PUSH) scheduleSync(400, true); else loadPush();
+  });
+  window.addEventListener('online', function () { if (!started) return; if (PUSH) scheduleSync(500, true); else loadPush(); });
+  // a tap on the tab you are on goes back to the top, as in other phone apps
+  document.querySelector('.tabs').addEventListener('click', function (ev) {
+    var a = ev.target.closest('a'); if (a && a.getAttribute('href') === location.hash) window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
 
   Promise.all([loadIndex(), reload().then(ensureCode)]).then(function () {
     return (S.profile && S.profile.theta0 == null) ? upgradeProfile() : null;
   }).then(function () {
-    shownDate = today(); topDate(); route();
+    if (history.state && typeof history.state.n === 'number') here = history.state;
+    else remember({ n: 0, tab: TABS.indexOf(pageOf()) >= 0 ? pageOf() : pageOf() === 'w' ? 'library' : 'today' });
+    started = true; shownHash = location.hash; shownDate = today(); topDate(); route();
+    if (PUSH) scheduleSync(1000, true);                      // whichever comes last, the words or the service's address, starts the first sync
   }).catch(function (err) {
-    view.innerHTML = '<p class="empty">Could not load the words. Check your connection and reopen Aptly.</p>';
+    view.innerHTML = '<p class="empty">Could not load the words. Check your connection.</p><p class="acts"><button class="btn" type="button" data-reload="1">Try again</button></p>';
     if (window.console) console.error(err);
   });
 
@@ -1049,7 +1163,7 @@
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, reloaded = false;
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
-      document.addEventListener('visibilitychange', function () { if (!document.hidden) reg.update().catch(function () {}); });
+      document.addEventListener('visibilitychange', function () { if (reg && !document.hidden) reg.update().catch(function () {}); });
     }).catch(function () {});
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (hadController && !reloaded && !T) { reloaded = true; location.reload(); }
@@ -1057,82 +1171,112 @@
   }
 
   // ---------- daily alert (Web Push; on iPhone it works from the Home Screen app) ----------
-  fetch('push/deployed.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (p) {
-    if (p && p.worker_url && p.vapid_public) {
-      PUSH = p; bellSetup(); paintSync(); scheduleSync(1000, true);
-    }
-    else bellPending();
-  }).catch(bellPending);
+  var bell = document.getElementById('bell'), pop = document.getElementById('bell-pop');
+  var IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var STANDALONE = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  var PUSHABLE = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  var ALERT = { sub: null, known: false, busy: false };       // this device's push address, and whether we have looked yet
 
-  // the bell is always shown; until the alert service is live it explains that instead of offering a switch
-  function bellPending() {
-    var bell = document.getElementById('bell'), pop = document.getElementById('bell-pop');
-    bell.hidden = false; bell.className = 'bell pending'; bell.setAttribute('aria-label', 'Daily alert: not available yet');
-    bell.addEventListener('click', function (e) {
-      e.stopPropagation();
-      if (!pop.hidden) { pop.hidden = true; bell.setAttribute('aria-expanded', 'false'); return; }
-      pop.innerHTML = '<p class="bp-head">Daily alert: coming soon</p><p>The service that sends the 12:30 alert is still being set up. Once it is live, tap here to turn the alert on. Your daily word is ready in the app either way.</p>';
-      pop.hidden = false; bell.setAttribute('aria-expanded', 'true');
-    });
-    document.addEventListener('click', function (e) { if (!pop.hidden && !pop.contains(e.target) && !bell.contains(e.target)) { pop.hidden = true; bell.setAttribute('aria-expanded', 'false'); } });
+  // pending: the alert service's address could not be read; install: an iPhone browser, where alerts need the Home
+  // Screen app; none: this browser has no alerts
+  function alertState() {
+    if (IOS && !STANDALONE) return 'install';
+    if (!PUSHABLE) return 'none';
+    if (!PUSH) return 'pending';
+    if (Notification.permission === 'denied') return 'blocked';
+    return ALERT.sub ? 'on' : 'off';
   }
+  // it goes out at 09:30 UTC (12:30 PM in Riyadh), shown in this device's own time
+  function alertTime() {
+    var d = new Date(); d.setUTCHours(9, 30, 0, 0);
+    return d.toLocaleTimeString(R() === 'uk' ? 'en-GB' : 'en-US', { hour: 'numeric', minute: '2-digit' }).replace(/\u202f/g, ' ');
+  }
+  function paintBell() {
+    var st = alertState();
+    bell.hidden = st === 'none'; bell.className = 'bell ' + st;
+    bell.setAttribute('aria-label', { on: 'Daily alert is on', off: 'Turn on the daily alert', blocked: 'Alerts are blocked', install: 'Daily alert', pending: 'Daily alert' }[st] || '');
+    var el = document.getElementById('alert-here'); if (el) el.innerHTML = alertLine();
+  }
+  // one line on Today while the alert is off; "Not now" hides it for two months
+  function alertLine() {
+    var st = alertState(), no = store.get('alertNo', null);
+    if (!(st === 'install' || (st === 'off' && ALERT.known)) || (no && P.daysBetween(no, today()) < 60)) return '';
+    return '<p class="alert-line">' + (st === 'off' ? '<button class="link" type="button" data-bell="1">Turn on the ' + alertTime() + ' alert</button> to get each day’s word without opening Aptly.'
+      : '<button class="link" type="button" data-bell="1">Add Aptly to your Home Screen</button> to get each day’s word as an alert.')
+      + ' <button class="link" type="button" data-bellno="1">Not now</button></p>';
+  }
+  function openPop(html) { pop.innerHTML = html; pop.hidden = false; bell.setAttribute('aria-expanded', 'true'); }
+  function closePop() { pop.hidden = true; bell.setAttribute('aria-expanded', 'false'); }
+  function menu() {
+    var st = alertState();
+    openPop(st === 'install' ? '<p class="bp-head">Daily alert</p><p>On iPhone, alerts work from the Home Screen app. Tap <b>Share</b>, then <b>Add to Home Screen</b>, and open Aptly from there.</p>'
+      : st === 'pending' ? '<p class="bp-head">Daily alert</p><p>The alert service can’t be reached right now. Check your connection and open Aptly again. Your daily word is here either way.</p>'
+      : st === 'blocked' ? '<p class="bp-head">Alerts are blocked</p><p>Allow notifications for Aptly in your phone settings, then tap the bell again.</p>'
+      : st === 'off' ? '<p class="bp-head">Daily alert</p><p>Get the day’s word at ' + alertTime() + '. Nothing else, and you can turn it off here any time.</p><p class="bp-acts"><button class="btn primary" type="button" data-a="on">Turn on</button></p>'
+      : '<p class="bp-head">Daily alert is on</p><p>The day’s word arrives at ' + alertTime() + '.</p><p class="bp-acts"><button class="btn" type="button" data-a="test">Send a test</button><button class="btn" type="button" data-a="off">Turn off</button></p>');
+  }
+  bell.addEventListener('click', function (e) { e.stopPropagation(); if (!pop.hidden) closePop(); else menu(); });
+  document.addEventListener('click', function (e) { if (!pop.hidden && !pop.contains(e.target) && !bell.contains(e.target)) closePop(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !pop.hidden) { closePop(); bell.focus(); } });
+  pop.addEventListener('click', function (e) {
+    var t = e.target.closest('button[data-a]'), a = t && t.dataset.a; if (!t || ALERT.busy) return;
+    if (a === 'on') { t.textContent = 'Turning on…'; alertOn(); }
+    if (a === 'off') { t.textContent = 'Turning off…'; alertOff(); }
+    if (a === 'test') { t.disabled = true; t.textContent = 'Sending…';
+      api('/test', { endpoint: ALERT.sub.endpoint }).then(function () { t.textContent = 'Sent'; })
+        .catch(function () { t.textContent = 'Try again shortly'; t.disabled = false; }); }
+  });
+  function alertFromToday(btn) { if (alertState() !== 'off') { menu(); return; } if (ALERT.busy) return; btn.textContent = 'Turning on…'; alertOn(); }
 
-  function bellSetup() {
-    var bell = document.getElementById('bell'), pop = document.getElementById('bell-pop');
-    var api = PUSH.worker_url.replace(/\/$/, ''), key = PUSH.vapid_public;
-    var ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    var standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-    var supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-    var sub = null, busy = false;
-    if (!supported && !(ios && !standalone)) return;
-    bell.hidden = false;
-    function b2u(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }); }
-    function post(path, body) {
-      return fetch(api + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-        .then(function (r) { if (!r.ok) throw new Error(r.status); return r; });
-    }
-    function state() { if (ios && !standalone) return 'install'; if (Notification.permission === 'denied') return 'blocked'; return sub ? 'on' : 'off'; }
-    function paint() {
-      var st = state(); bell.className = 'bell ' + st;
-      bell.setAttribute('aria-label', { on: 'Daily alert is on', off: 'Turn on the daily alert', blocked: 'Alerts are blocked', install: 'Daily alert' }[st]);
-    }
-    function open(html) { pop.innerHTML = html; pop.hidden = false; bell.setAttribute('aria-expanded', 'true'); }
-    function close() { pop.hidden = true; bell.setAttribute('aria-expanded', 'false'); }
-    document.addEventListener('click', function (e) { if (!pop.hidden && !pop.contains(e.target) && !bell.contains(e.target)) close(); });
-    function menu() {
-      var st = state();
-      if (st === 'install') return open('<p class="bp-head">Daily alert</p><p>On iPhone, alerts work from the Home Screen app. Tap <b>Share</b>, then <b>Add to Home Screen</b>, and open Aptly from there.</p>');
-      if (st === 'blocked') return open('<p class="bp-head">Alerts are blocked</p><p>Allow notifications for Aptly in your phone settings, then tap the bell again.</p>');
-      if (st === 'off') return open('<p class="bp-head">Daily alert</p><p>Get the day\'s word at 12:30 PM Riyadh time. Nothing else, and you can turn it off here any time.</p><p class="bp-acts"><button class="btn primary" type="button" data-a="on">Turn on</button></p>');
-      open('<p class="bp-head">Daily alert is on</p><p>The day\'s word arrives at 12:30 PM Riyadh time.</p><p class="bp-acts"><button class="btn" type="button" data-a="test">Send a test</button><button class="btn" type="button" data-a="off">Turn off</button></p>');
-    }
-    pop.addEventListener('click', function (e) {
-      var t = e.target.closest('button[data-a]'); if (!t || busy) return;
-      var a = t.dataset.a;
-      if (a === 'on') { busy = true; t.textContent = 'Turning on…'; subscribe(); }
-      if (a === 'off') { busy = true; t.textContent = 'Turning off…';
-        post('/unsubscribe', { endpoint: sub.endpoint }).catch(function () {}).then(function () { return sub.unsubscribe(); })
-          .then(function () { sub = null; busy = false; paint(); close(); }); }
-      if (a === 'test') { t.disabled = true; t.textContent = 'Sending…';
-        post('/test', { endpoint: sub.endpoint }).then(function () { t.textContent = 'Sent'; })
-          .catch(function () { t.textContent = 'Try again shortly'; t.disabled = false; }); }
+  function keyBytes(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }); }
+  // ask the browser for a push address. One made with an earlier key of the service is refused: drop it and ask again
+  function newAddress() {
+    return navigator.serviceWorker.ready.then(function (reg) {
+      var o = { userVisibleOnly: true, applicationServerKey: keyBytes(PUSH.vapid_public) };
+      return reg.pushManager.subscribe(o).catch(function (err) {
+        return reg.pushManager.getSubscription().then(function (old) {
+          if (!old) throw err;
+          return old.unsubscribe().then(function () { return reg.pushManager.subscribe(o); });
+        });
+      });
     });
-    bell.addEventListener('click', function (e) { e.stopPropagation(); if (!pop.hidden) return close(); menu(); });
-    function subscribe() {
-      Notification.requestPermission().then(function (p) {
-        if (p !== 'granted') { busy = false; paint(); menu(); return; }
-        return navigator.serviceWorker.ready.then(function (reg) {
-          return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b2u(key) });
-        }).then(function (s) { return post('/subscribe', s.toJSON()).then(function () {
-          store.set('pushSync', Date.now()); sub = s; busy = false; paint(); menu(); }); });
-      }).catch(function () { busy = false; open('<p class="bp-head">Could not turn on the alert</p><p>Please try again in a moment.</p>'); });
-    }
-    paint();
-    if (!supported || (ios && !standalone)) return;
-    navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (s) {
-      sub = s;
-      if (s && Date.now() - (store.get('pushSync', 0) || 0) > 864e5) post('/subscribe', s.toJSON()).then(function () { store.set('pushSync', Date.now()); }).catch(function () {});
-      paint();
+  }
+  function register(sub) {            // tell the alert service this device's address
+    return api('/subscribe', sub.toJSON()).then(function () { ALERT.sub = sub; store.set('pushSync', Date.now()); store.set('alertOn', true); });
+  }
+  function alertOn() {
+    ALERT.busy = true;
+    Notification.requestPermission().then(function (p) { return p === 'granted' ? newAddress().then(register) : null; })
+      .then(function () { ALERT.busy = false; ALERT.known = true; paintBell(); menu(); })
+      .catch(function () { ALERT.busy = false; paintBell(); openPop('<p class="bp-head">Could not turn on the alert</p><p>Please try again in a moment.</p>'); });
+  }
+  function alertOff() {
+    var sub = ALERT.sub; ALERT.busy = true; store.del('alertOn');
+    api('/unsubscribe', { endpoint: sub.endpoint }).catch(function () {}).then(function () { return sub.unsubscribe(); }).catch(function () {})
+      .then(function () { ALERT.sub = null; ALERT.busy = false; paintBell(); closePop(); });
+  }
+  // the alert as this device has it. If it was on and the phone has dropped the address, get a new one; and tell the
+  // service again once a day, in case it lost it.
+  function checkAlert() {
+    paintBell();
+    if (!PUSHABLE || (IOS && !STANDALONE)) return;
+    navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription(); }).then(function (sub) {
+      ALERT.sub = sub; ALERT.known = true; paintBell();
+      if (sub) { store.set('alertOn', true); if (Date.now() - (store.get('pushSync', 0) || 0) > 864e5) return register(sub); }
+      else if (store.get('alertOn', false) && Notification.permission === 'granted') return newAddress().then(register).then(paintBell);
     }).catch(function () {});
   }
+
+  // the alert service's address and push key; asked for again when the app comes back, if it could not be read
+  function loadPush() {
+    return fetch('push/deployed.json', { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (p) {
+      if (!(p && p.worker_url && p.vapid_public)) throw new Error('no alert service');
+      if (PUSH) return;
+      PUSH = p; paintSync(); checkAlert();
+      if (started) scheduleSync(1000, true);
+    }).catch(function () { paintBell(); });
+  }
+  loadPush();
+  // ask the browser not to clear this app's storage when space runs low (the installed app only: some browsers ask the reader)
+  if (STANDALONE && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
 })();

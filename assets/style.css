@@ -358,6 +358,7 @@ details.credits li { margin: 3px 0; }
   /* page transitions: content fades up on route change */
   @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
   main > * { animation: fadeUp .28s ease-out both; }
+  main.still, main.still * { animation: none !important; }      /* the same page shown again: nothing moves */
 
   /* the headword slides in slightly from the left */
   @keyframes slideIn { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }

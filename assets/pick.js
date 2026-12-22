@@ -225,7 +225,11 @@
     return w;
   }
   function regionOk(e, region) { return !e.region || e.region === 'both' || e.region === region; }
-  function norm(t) { return String(t || '').toLowerCase().replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+  // "hedge your bets" and "hedge one's bets" are the same phrase; phones type a curly apostrophe
+  function norm(t) {
+    return String(t || '').toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[^a-z' ]+/g, ' ')
+      .replace(/\b(my|your|his|her|its|our|their)\b/g, "one's").replace(/\s+/g, ' ').trim();
+  }
   function findEntry(words, term) {
     var t = norm(term);
     for (var i = 0; i < words.entries.length; i++) {
@@ -254,8 +258,11 @@
     function fresh(e) { return e && !seen[e.id] && !out[e.id]; }
     var last = past.length ? byId[past[past.length - 1].id] : null;
 
-    // words you asked for, oldest request first
-    var reqs = (profile.requests || []).map(function (r) { return findEntry({ entries: E }, r.term || r); }).filter(fresh);
+    // words you asked for, oldest request first. Asking wins over your variety of English and over "I use it" in the
+    // level test; a word you skipped after asking for it stays skipped
+    var skipped = {}; (profile.skipped || []).forEach(function (id) { skipped[id] = 1; });
+    var reqs = (profile.requests || []).map(function (r) { return findEntry(words, r.term || r); })
+      .filter(function (e) { return e && !seen[e.id] && !skipped[e.id]; });
     if (reqs.length) return reqs[0].id;
 
     var mu = deliveryPoint(profile), ctx = { targets: targets, lastPos: last && last.pos };
@@ -282,6 +289,90 @@
     return again[0].id;
   }
 
+  // ---------- the term inside a sentence (the highlight and the fill-the-gap quiz) ----------
+  // Where the term is in a sentence. Tries the whole term (its first word may be inflected: "bore the brunt", "ratified";
+  // "one's" may be any owner: "cut our losses"; "is" may be 's: "the jury's still out"), then without its first word.
+  var IRREG = {};
+  ('be is are am was were been being|bear bore borne|begin began begun|bind bound|bite bit bitten|bleed bled|blow blew blown|break broke broken|breed bred|bring brought|build built|buy bought|catch caught|'
+    + 'choose chose chosen|cling clung|come came|creep crept|deal dealt|dig dug|do does doing did done|draw drew drawn|drink drank drunk|drive drove driven|eat ate eaten|fall fell fallen|feed fed|feel felt|'
+    + 'fight fought|find found|flee fled|fling flung|fly flew flown|forbid forbade forbidden|freeze froze frozen|get got gotten|give gave given|go goes going went gone|grind ground|grow grew grown|hang hung|'
+    + 'have has had|hear heard|hide hid hidden|hold held|keep kept|kneel knelt|know knew known|lay laid|lead led|leave left|lend lent|lie lay lain lying|light lit|lose lost|make made|mean meant|meet met|pay paid|'
+    + 'ride rode ridden|ring rang rung|rise rose risen|run ran|say said|see saw seen|seek sought|sell sold|send sent|shake shook shaken|shine shone|shoot shot|shrink shrank shrunk|sing sang sung|sink sank sunk|'
+    + 'sit sat|sleep slept|slide slid|speak spoke spoken|spend spent|spin spun|spring sprang sprung|stand stood|steal stole stolen|stick stuck|sting stung|stride strode|strike struck stricken|swear swore sworn|'
+    + 'sweep swept|swim swam swum|swing swung|take took taken|teach taught|tear tore torn|tell told|think thought|throw threw thrown|tread trod trodden|wake woke woken|wear wore worn|weave wove woven|weep wept|'
+    + 'win won|wind wound|wring wrung|write wrote written').split('|').forEach(function (l) { var f = l.split(' '); IRREG[f[0]] = f.slice(1); });
+  function irregular(w) {        // also with a prefix: overtake, withdraw, forgo, uphold
+    var m = IRREG[w] ? ['', '', w] : w.match(/^(over|under|with|up|fore|for|mis|out|par|be|re)([a-z]{2,})$/);
+    return m && IRREG[m[2]] ? IRREG[m[2]].map(function (f) { return m[1] + f; }).join('|') : '';
+  }
+  function findTerm(sentence, term) {
+    var words = term.split(' ').filter(function (w) { return w !== 'something' && w !== '...'; });
+    function first(w, e) {
+      if (w.length > 2) e = /[^aeiou]y$/i.test(w) ? e.slice(0, -1) + '(?:y|ie)[\\w-]*' : (w.length > 3 ? e.replace(/e$/, '') : e) + '[\\w-]*';
+      var irr = irregular(w.toLowerCase()); return irr ? '(?:' + e + '|' + irr + ')' : e;
+    }
+    function rx(ws) {
+      var out = '';
+      ws.forEach(function (w, i) {
+        var e = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/'/g, "['’]");
+        var gap = !i ? '\\b' : i === 1 && ws[0].length > 2 ? "\\s+(?:[\\w’']+\\s+){0,2}?" : '\\s+';
+        if (i && w === 'is') out += '(?:' + gap + "(?:is|was)|['’]s)";
+        else out += gap + (w === "one's" ? "(?:one['’]s|my|your|his|her|its|our|their)" : i ? e : first(w, e));
+      });
+      return new RegExp(out + '\\b', 'i');
+    }
+    var tries = [words]; if (words.length > 2) tries.push(words.slice(1));
+    for (var i = 0; i < tries.length; i++) { var m = sentence.match(rx(tries[i])); if (m) return { i: m.index, n: m[0].length }; }
+    return null;
+  }
+
+  // ---------- review: when a word comes back ----------
+  // A word first comes back 3 days after its day. Each time you know it the wait grows, to 10 days and then 30; knowing
+  // it after the 30-day wait counts as learned and it stops coming back. If you don't, it comes back in 2 days and
+  // starts again. A review you miss is not lost: the word stays due until you answer.
+  // One word's state: { n: times known in a row, due: date or null once learned, on: day of the last answer, ok: 1 | 0 }
+  var WAITS = [3, 10, 30], AGAIN = 2;
+  function daysBetween(a, b) { return Math.round((utcMs(b) - utcMs(a)) / 864e5); }
+  function reviewState(first, st) { return st && typeof st.n === 'number' ? st : { n: 0, due: addDays(first, WAITS[0]), on: null, ok: null }; }
+  function reviewAnswer(st, ok, date) {
+    if (!ok) return { n: 0, due: addDays(date, AGAIN), on: date, ok: 0 };
+    if (st.due === null || st.due > date) return { n: st.n, due: st.due, on: date, ok: 1 };      // seen early: the wait stands
+    var n = st.n + 1;
+    return { n: n, due: n < WAITS.length ? addDays(date, WAITS[n]) : null, on: date, ok: 1 };
+  }
+  // the words waiting for review on a date: due (the ones slipping fastest first: days late against the wait they were
+  // on), coming (by date), and how many are learned. out: ids to leave out (today's word, words you use or skipped).
+  function reviewQueue(history, reviews, date, out) {
+    var first = {}, due = [], coming = [], learned = 0; reviews = reviews || {}; out = out || {};
+    history.forEach(function (h) { if (h.date < date && (!first[h.id] || h.date > first[h.id])) first[h.id] = h.date; });
+    Object.keys(reviews).forEach(function (id) { if (!first[id]) first[id] = reviews[id].on || date; });
+    Object.keys(first).forEach(function (id) {
+      var st = reviewState(first[id], reviews[id]);
+      if (st.due === null) { learned++; return; }
+      if (out[id]) return;
+      var x = { id: id, first: first[id], n: st.n, due: st.due, wait: st.on && !st.ok ? AGAIN : WAITS[Math.min(st.n, WAITS.length - 1)] };
+      if (st.due > date) coming.push(x); else { x.late = (daysBetween(st.due, date) + 1) / x.wait; due.push(x); }
+    });
+    due.sort(function (a, b) { return b.late - a.late || (a.first < b.first ? -1 : a.first > b.first ? 1 : a.id < b.id ? -1 : 1); });
+    coming.sort(function (a, b) { return a.due < b.due ? -1 : a.due > b.due ? 1 : a.first < b.first ? -1 : 1; });
+    return { due: due, coming: coming, learned: learned };
+  }
+  // one day's review: up to 3 cards (the most overdue words) and 3 fill-the-gap questions (the next ones waiting, then
+  // some of the latest 12 words; none until there are 3 words to choose between). One new word a day needs about 4
+  // answers a day to be learned, so 6 keep the queue short.
+  var CARDS = 3, ASKS = 3;
+  function reviewDay(history, reviews, date, out) {
+    var due = reviewQueue(history, reviews, date, out).due.map(function (x) { return x.id; }), cards = due.slice(0, CARDS), ask = due.slice(CARDS, CARDS + ASKS);
+    var rnd = mulberry32(hash('ask|' + date)), seen = {}, recent = [];
+    cards.concat(ask).forEach(function (id) { seen[id] = 1; });
+    history.filter(function (h) { return h.date < date; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; }).forEach(function (h) {
+      if (recent.length < 12 && !seen[h.id] && !(out && out[h.id])) { seen[h.id] = 1; recent.push(h.id); }
+    });
+    if (Object.keys(seen).length < 3) return { cards: cards, ask: [] };
+    while (ask.length < ASKS && recent.length) ask.push(recent.splice(Math.floor(rnd() * recent.length), 1)[0]);
+    return { cards: cards, ask: ask };
+  }
+
   // ---------- IndexedDB (shared by the page and the service worker) ----------
   var DB = 'wotd', H = 'history', KV = 'kv', dbp = null;
   function openDb() {
@@ -293,13 +384,22 @@
         if (!db.objectStoreNames.contains(H)) db.createObjectStore(H, { keyPath: 'date' });
         if (!db.objectStoreNames.contains(KV)) db.createObjectStore(KV);
       };
-      r.onsuccess = function () { r.result.onversionchange = function () { r.result.close(); dbp = null; }; res(r.result); };
+      r.onsuccess = function () {
+        r.result.onversionchange = function () { r.result.close(); dbp = null; };
+        r.result.onclose = function () { dbp = null; };
+        res(r.result);
+      };
       r.onerror = function () { dbp = null; rej(r.error); };
     });
     return dbp;
   }
+  // iPhones can drop the connection while the app is in the background: then open it again and try once more
+  // (each call is one transaction, so a failed one has changed nothing)
+  function withDb(fn) {
+    return openDb().then(fn).catch(function () { dbp = null; return openDb().then(fn); });
+  }
   function req(store, mode, fn) {
-    return openDb().then(function (db) {
+    return withDb(function (db) {
       return new Promise(function (res, rej) {
         var tx = db.transaction(store, mode), out;
         var r = fn(tx.objectStore(store));
@@ -322,7 +422,7 @@
   // today's word: read it if already chosen, otherwise choose and store it, all in one transaction
   function todayPick(words, now) {
     var date = riyadhDate(now);
-    return openDb().then(function (db) {
+    return withDb(function (db) {
       return new Promise(function (res, rej) {
         var tx = db.transaction([H, KV], 'readwrite'), hs = tx.objectStore(H), out = null;
         var r1 = hs.getAll();
@@ -350,7 +450,7 @@
     testDone: testDone, testResult: testResult,
     effectiveEdge: effectiveEdge, deliveryPoint: deliveryPoint, windowFor: windowFor, windowText: windowText,
     coord: coord, migrate: migrate, updateLevel: updateLevel, relevel: relevel, setRating: setRating, weightOf: weightOf, regionOk: regionOk, findEntry: findEntry,
-    pickFor: pickFor,
+    pickFor: pickFor, findTerm: findTerm, WAITS: WAITS, daysBetween: daysBetween, reviewState: reviewState, reviewAnswer: reviewAnswer, reviewQueue: reviewQueue, reviewDay: reviewDay, rng: function (s) { return mulberry32(hash(s)); },
     openDb: openDb, kvGet: kvGet, kvSet: kvSet, historyAll: historyAll, historyAdd: historyAdd, historyDelete: historyDelete, todayPick: todayPick, view: view,
   };
   root.WOTD = api;
