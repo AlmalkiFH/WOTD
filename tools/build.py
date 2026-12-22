@@ -5,6 +5,8 @@
   frequency/band or level, region, meaning, British term/meaning if different, and a short hash of the full entry.
   Each full entry (examples, notes, IPA, ...) is in entries/<id>.json, fetched only when a phone shows that word,
   so the app stays small however long the list grows (about 0.2 KB per word in the index).
+  The hash changes when the entry's text does, and phones then fetch it again. Difficulty and worthiness are only in the
+  index: they move a little whenever words are added, and must not make phones drop their offline copies.
 
 - Checks every entry has the fields the app needs, ids are unique, and spelling stays American.
 - Adds each single word's word-family frequency ("fz", Zipf scale) and band (1 = most common .. 7 = rarest).
@@ -14,7 +16,7 @@
 - Builds the level-test bank: every headword with its frequency and band (and the daily entry it matches, if any),
   plus the made-up words. Checks each band has enough words for an adaptive 20-card run.
 
-Usage:  pip install wordfreq wn numpy pandas openpyxl  &&  python3 tools/build.py
+Usage:  pip install wordfreq wn numpy  &&  python3 tools/build.py
 """
 import hashlib, json, re, sys
 from pathlib import Path
@@ -151,8 +153,14 @@ def main():
     # sense IDs (new entries get one; existing ones never change), then difficulty b and Everyday worthiness W
     from migrate_ids import aliases
     sids = aliases()
-    from score import score_all
-    recs, _ = score_all()
+    slug_of = {}
+    for slug, sid in sids.items():
+        if sid in slug_of:
+            problems.append(f"{slug}: has the same sense ID as {slug_of[sid]} ({sid}): the same meaning is in the list twice, or one ID is wrong")
+        slug_of[sid] = slug
+    from score import score_all, write_summary
+    recs, summary = score_all()
+    write_summary(summary)
     for e in entries:
         e["sid"] = sids[e["id"]]
         r = recs.get(e["sid"], {})
@@ -176,7 +184,7 @@ def main():
     edir.mkdir(exist_ok=True)
     index, keep = [], set()
     for e in entries:
-        body = json.dumps(e, ensure_ascii=False, separators=(",", ":"))
+        body = json.dumps({k: v for k, v in e.items() if k not in ("b", "W")}, ensure_ascii=False, separators=(",", ":"))
         f = edir / f"{e['id']}.json"
         if not f.exists() or f.read_text(encoding="utf-8") != body:
             f.write_text(body, encoding="utf-8")

@@ -1,5 +1,5 @@
 {
-  "note": "Every dataset the word bank is built from, its licence and the citation the attribution page shows. tools/attribution.py renders this file; keep it in step with tools/sources.py.",
+  "note": "Every dataset the word bank is built from, its licence and citation. The app shows the same list in Profile, under Sources and licences (CREDITS in assets/app.js); keep both, and tools/sources.py, in step.",
   "sources": [
     {"id": "oewn", "name": "Open English WordNet 2024", "gives": "senses, definitions, parts of speech, lexicographer files", "licence": "CC BY 4.0", "url": "https://en-word.net/", "cite": "McCrae, J. P., Rademaker, A., Bond, F., Rudnicka, E., & Fellbaum, C. (2019). English WordNet 2019 – An Open-Source WordNet for English. Proceedings of the 10th Global WordNet Conference."},
     {"id": "wordfreq", "name": "wordfreq 3 (Robyn Speer)", "gives": "word frequency (Zipf), data frozen at 2021", "licence": "Apache 2.0 (code); data CC BY-SA 4.0", "url": "https://github.com/rspeer/wordfreq", "cite": "Speer, R. (2022). rspeer/wordfreq: v3.0. Zenodo. https://doi.org/10.5281/zenodo.7199437"},

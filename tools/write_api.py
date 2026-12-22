@@ -58,17 +58,25 @@ def apply(entries, corrections):
         e, path = by.get(c.get("id")), str(c.get("field", "")).split(".")
         if not e or not path[0] or "new" not in c:
             continue
-        obj = e
-        for k in path[:-1]:
-            obj = obj.setdefault(k, {})
-        obj[path[-1]] = c["new"]
+        obj, steps = e, [int(k) if k.isdigit() else k for k in path]          # pairs.0, related.1.w
+        try:
+            for k in steps[:-1]:
+                obj = obj.setdefault(k, {}) if isinstance(obj, dict) else obj[k]
+            obj[steps[-1]] = c["new"]
+        except (AttributeError, IndexError, TypeError):
+            print(f"correction skipped, no such field: {c.get('id')} {c.get('field')}")
+            continue
         done += 1
     return done
 
 
 def ask(client, system, user, max_tokens):
-    r = client.messages.create(model=MODEL, max_tokens=max_tokens, system=system,
-                               messages=[{"role": "user", "content": user}])
+    # streamed: the SDK refuses a request this long otherwise
+    with client.messages.stream(model=MODEL, max_tokens=max_tokens, system=system,
+                                messages=[{"role": "user", "content": user}]) as s:
+        r = s.get_final_message()
+    if r.stop_reason == "max_tokens":
+        sys.exit("The answer was cut off: plan fewer entries at a time (tools/refill.py plan --words N).")
     return "".join(getattr(b, "text", "") for b in r.content)
 
 

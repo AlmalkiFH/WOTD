@@ -1,3 +1,6 @@
 cache/
 __pycache__/
+node_modules/
 refill/
+# worked out afresh by tools/build.py and tools/refill.py; tools/score.py writes it to look through
+data/scores.jsonl.gz

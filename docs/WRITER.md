@@ -1,7 +1,7 @@
 # Writer brief
 
-How WOTD entries are chosen, written and checked. Whoever writes them follows this file, today a scheduled Claude
-session (docs/REFILL.md) and later, if WOTD outgrows it, the Claude API (tools/write_api.py) with this file as its
+How Aptly's entries are chosen, written and checked. Whoever writes them follows this file, today a scheduled Claude
+session (docs/REFILL.md) and later, if Aptly outgrows it, the Claude API (tools/write_api.py) with this file as its
 instructions. Keep it the single source: change the rules here, not in the scripts.
 
 ## The plan you write from
@@ -16,6 +16,10 @@ instructions. Keep it the single source: change the rules here, not in the scrip
   sense ID (`sid`, e.g. `en:tepid:adj:1`), its WordNet meaning, difficulty `b` and worthiness `W`. A `sensitive`
   list on a sense means it touches death, illness, religion, politics and the like: allowed, but choose another
   meaning or word when one is as good.
+- `write.mix`: how many of those words to take from each part of speech. The whole list should come to about 45%
+  nouns, 30% adjectives, 20% verbs and 5% adverbs; it started out mostly adjectives, so for now most new words are
+  nouns. Keep to the mix across the run, not band by band, and depart from it only when the shortlists have no good
+  candidate left (say so in the report). `usual_pos` on a candidate is how the word is mostly used.
 - `write.phrases`: how many phrases to write in each band, chosen by you (see below).
 
 Bands, by the CEFR word lists (tools/cefr.py): 1 = B1 words, 2 = B2, 3 = C1, 4 = C2, 5–7 = rarer than the C2 lists,
@@ -28,10 +32,12 @@ or a thoughtful conversation, and that a second-language speaker at that band mi
 
 - Bands 1–2 (B1–B2): solid working words a learner needs to sound precise rather than basic (legitimate, modest,
   deliberate, reconcile). Not everyday basics, not narrow jargon.
-- Bands 3–4 (C1–C2): the core of WOTD: abstract adjectives, verbs and adverbs that sharpen writing (tenuous,
-  corroborate, piecemeal, tepid as in "a tepid response").
+- Bands 3–4 (C1–C2): the core of Aptly: abstract nouns, adjectives, verbs and adverbs that sharpen writing (leeway,
+  predicament, tenuous, corroborate, piecemeal, tepid as in "a tepid response").
 - Bands 5–7 (native range): rare but alive: words that still turn up in good journalism, reports and conversation
-  (tetchy, cosset, ruminative). Not archaic, literary-only, or a fancy synonym nobody uses.
+  (subterfuge, tetchy, cosset, ruminative). Not archaic, literary-only, or a fancy synonym nobody uses.
+- Nouns: names for situations, qualities, acts and ideas that people argue, plan and complain about (caveat,
+  conundrum, backlash, impasse), not things you can touch.
 
 Turn down: technical or specialist terms, concrete everyday objects, plain inflections or see-through forms of
 simpler words (un-, -ly, -ness of a common word), alternative spellings, archaic, literary-only, slang or offensive

@@ -1,14 +1,15 @@
 name: Aptly nightly build
-# The design's "one nightly job": rebuild the index and scores from data/, run every test, and commit what changed.
-# Weekly (Sunday) or by hand with rebuild_bank=true it also refetches the open datasets and rebuilds the sense bank
-# (data/senses.jsonl.gz; ~3.5 GB of Wiktionary is downloaded into the runner's cache/ and reduced there).
+# Rebuild the index from data/, run the tests, and commit what changed (usually nothing).
+# Once a month, or by hand with rebuild_bank, it also fetches the open datasets again and rebuilds the sense bank
+# (data/senses.jsonl.gz, about 5 MB; ~3.5 GB of Wiktionary is downloaded into the runner's cache/ and reduced there).
 on:
   schedule:
-    - cron: "17 21 * * *"          # 00:17 Riyadh, after the evening top-up
+    - cron: "17 21 * * *"          # 00:17 Riyadh, after the evening top-up; GitHub often starts it hours late
+    - cron: "43 2 2 * *"           # the monthly rebuild, told apart by this line and not by the date, because of those delays
   workflow_dispatch:
     inputs:
       rebuild_bank:
-        description: "Refetch sources and rebuild the sense bank"
+        description: "Fetch the sources again and rebuild the sense bank"
         type: boolean
         default: false
 permissions:
@@ -21,48 +22,43 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: "20"
+          node-version: "24"
       - name: Install
         run: |
           pip install -q wordfreq wn numpy pandas openpyxl
           python3 -c "import wn; wn.download('oewn:2024', progress_handler=None)"
-      - name: Rebuild the sense bank (Sundays UTC, or by hand)
+      - name: Rebuild the sense bank (monthly, or by hand)
         id: bank
-        continue-on-error: true          # a failed rebuild keeps last week's bank; the nightly build still runs
+        if: github.event.schedule == '43 2 2 * *' || inputs.rebuild_bank
+        continue-on-error: true          # a failed rebuild keeps the bank as it is; the rest still runs
         run: |
-          if [ "$(date -u +%u)" = 7 ] || [ "${{ inputs.rebuild_bank }}" = "true" ]; then
-            python3 tools/cefr.py
-            python3 tools/build_senses.py
-          else
-            echo "not today"
-          fi
+          python3 tools/cefr.py
+          python3 tools/build_senses.py
       - name: Difficulty report
         run: python3 tools/difficulty.py > /dev/null
-      - name: Build index, scores and sense IDs
+      - name: Build the index
         run: python3 tools/build.py
       - name: Tests
-        run: |
-          node tools/tests/pick.test.js
-          node tools/tests/sync.test.js
-          python3 tools/tests/refill_test.py
-          python3 tools/tests/bank_test.py
-      - name: Commit changes
+        run: sh tools/tests/all.sh
+      - name: Commit what changed
         run: |
           git config user.name "aptly-nightly"
           git config user.email "aptly-nightly@users.noreply.github.com"
-          git add data/senses.jsonl.gz data/scores.jsonl.gz data/scores_summary.json data/difficulty_report.json \
-                  data/aliases.json data/cefr.json words.json entries calibration.json
+          git add data/senses.jsonl.gz data/scores_summary.json data/difficulty_report.json data/aliases.json data/cefr.json \
+                  words.json entries calibration.json
           if git diff --cached --quiet; then echo "nothing changed"; exit 0; fi
-          git commit -m "Nightly build: scores and index"
-          git push
-      - name: Report a failed bank rebuild
+          git commit -m "Nightly build: index and sense bank"
+          # a top-up may have pushed since the checkout
+          for i in 1 2 3; do git pull --rebase && git push && exit 0; sleep 10; done
+          exit 1
+      - name: Report a failed rebuild
         if: steps.bank.outcome == 'failure'
         run: |
-          echo "::error::The weekly sense-bank rebuild failed (see its step); the nightly build ran on last week's bank."
+          echo "::error::The monthly sense-bank rebuild failed (see its step); the rest ran on the bank as it was."
           exit 1

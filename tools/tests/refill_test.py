@@ -22,4 +22,18 @@ ok = {"found": True, "labels": [], "senses": [{"gloss": "Irritable; bad-tempered
 alt = {"found": True, "labels": [], "senses": [{"gloss": "Alternative spelling of crystallize", "tags": ["alt-of"], "topics": []}]}
 old = {"found": True, "labels": ["archaic"], "senses": [{"gloss": "To shout.", "tags": ["archaic"], "topics": []}]}
 assert not R.unsuitable(ok) and R.unsuitable(alt) and R.unsuitable(old)
-print("refill planner: seeding share-out, reader weighting, edge bands, Wiktionary screening: OK")
+# the mix of parts of speech: a list short of nouns gets mostly nouns, never only nouns, and a balanced one keeps its balance
+assert R.mix(9, {"noun": 21, "adjective": 136, "verb": 79, "adverb": 7}) == {"noun": 6, "adverb": 3}, R.mix(9, {"noun": 21, "adjective": 136, "verb": 79, "adverb": 7})
+have = {}
+for _ in range(100):
+    for p, n in R.mix(8, have).items():
+        have[p] = have.get(p, 0) + n
+assert all(abs(have[p] / 800 - share) < 0.01 for p, share in R.MIX.items()), have
+# the shortlist follows the mix for two in three, skips unsuitable words, and stops when the checks run out
+ranked = [(f"a{i}", "adjective") for i in range(20)] + [(f"n{i}", "noun") for i in range(20)]
+s = R.shortlist(ranked, 9, {"noun": 2, "adjective": 1}, lambda w: w != "n0")
+assert len(s) == 9 and "n0" not in s and 4 <= sum(w[0] == "n" for w in s) <= 6, s
+assert R.shortlist(ranked, 9, {"noun": 1}, lambda w: None) == []
+# the same phrase however it is typed
+assert R.norm("Hedge your bets") == R.norm("hedge one\u2019s bets") and R.norm("take something at face value") == R.norm("take at face value")
+print("refill planner: seeding share-out, reader weighting, edge bands, Wiktionary screening, mix of parts of speech, phrases typed differently: OK")

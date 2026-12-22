@@ -11,17 +11,19 @@ The plan shares a day's writing over the seven level bands (1 = B1 words ... 4 =
   3. Follow readers: the rest goes where readers are: refill/levels.json (the alert service's GET /levels, how many
      readers sit at each band, no identities) or, failing that, the one reader in refill/status.json or
      data/reader.json. Each reader counts half for their own band and a quarter for each band either side.
-Within a band, candidates come from data/bank.json, ordered by Everyday worthiness W (data/scores.jsonl.gz, made by
-tools/score.py), with each word's senses (sense ID, meaning, difficulty b, W); words failing the safety gate are left
-out. Each is checked against Wiktionary: words
-Wiktionary marks archaic, obsolete, rare, slang or offensive, alternative spellings, and mostly specialist terms are
-dropped before the writer sees them. Every phone picks from the same written entries, so a word written for one
-reader is ready for every reader at that level: the writing grows with the number of levels, not of people.
+Within a band, candidates come from data/bank.json, ordered by Everyday worthiness W (tools/score.py), with each word's
+senses (sense ID, meaning, difficulty b, W); words failing the safety gate are left out. Each is checked against
+Wiktionary: words Wiktionary marks archaic, obsolete, rare, slang or offensive, alternative spellings, and mostly
+specialist terms are dropped before the writer sees them. The shortlists, and `write.mix` in the plan, steer the list
+toward the design's mix of nouns, adjectives, verbs and adverbs (MIX). Every phone picks from the same written entries,
+so a word written for one reader is ready for every reader at that level: the writing grows with the number of levels,
+not of people.
 
 The writer turns refill/plan.json into refill/incoming.json by docs/WRITER.md: today a scheduled Claude session;
 later tools/write_api.py (the Claude API) with the same brief, without changing anything else.
 """
-import json, re, subprocess, sys, datetime
+import datetime, json, math, re, subprocess, sys
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,6 +36,10 @@ BANDS = range(1, 8)
 SEED, SEED_PHRASES = 21, 6             # per band: three weeks of words, a phrase every fourth day
 DAILY_WORDS, DAILY_PHRASES = 8, 2      # a normal day; doubled while any band is below its seed
 SHORTLIST, LOOKUPS = 3, 60             # candidates offered per word to write (4 in band 7); Wiktionary checks per band
+REQUESTS = 12                          # requested words written in one run; the rest wait for the next
+MIX = {"noun": 0.45, "adjective": 0.30, "verb": 0.20, "adverb": 0.05}     # what single words should add up to
+MOST = 2 / 3                           # of one run's words, from one part of speech, while the list catches up
+POS = {"n": "noun", "adj": "adjective", "a": "adjective", "v": "verb", "adv": "adverb", "r": "adverb"}
 BAD_LABELS = {"archaic", "obsolete", "dated", "rare", "slang", "vulgar", "offensive", "derogatory"}
 NOT_A_HEADWORD = re.compile(r"^(alternative (form|spelling)|misspelling|obsolete|archaic|nonstandard|eye dialect)", re.I)
 
@@ -90,6 +96,46 @@ def allocate(total, short, weights):
             alloc[b] += n
     return {b: n for b, n in alloc.items() if n}
 
+def mix(n, have):
+    """How many of n new words to take from each part of speech, to bring the list toward MIX."""
+    out, cap = Counter(), max(1, math.ceil(n * MOST))
+    for _ in range(n):
+        total = sum(have.get(p, 0) for p in MIX) + sum(out.values()) + 1
+        p = max((p for p in MIX if out[p] < cap), key=lambda p: MIX[p] * total - have.get(p, 0) - out[p])
+        out[p] += 1
+    return {p: out[p] for p in MIX if out[p]}
+
+def shortlist(ranked, want, today, suitable):
+    """`want` candidates from `ranked` ((word, part of speech) pairs, best first) that pass suitable(word): two in three
+    in the proportions of today's mix, the rest the best of any kind."""
+    total, out, kinds, gone = sum(today.values()) or 1, [], Counter(), set()
+    def take(ok):
+        for w, p in ranked:
+            if w in gone or not ok(p):
+                continue
+            gone.add(w)
+            got = suitable(w)
+            if got is None:
+                return False                                 # out of Wiktionary checks for this band
+            if got:
+                out.append(w); kinds[p] += 1
+                return True
+        return False
+    for i in range(want):
+        if i % 3 < 2 and today:
+            p = max(today, key=lambda p: today[p] / total * (i + 1) - kinds[p])
+            if take(lambda q: q == p):
+                continue
+        if not take(lambda q: True):
+            break
+    return out
+
+def norm(t):
+    """The same phrase however it is typed: "hedge your bets" = "hedge one's bets" (assets/pick.js norm)."""
+    t = re.sub(r"[^a-z' ]+", " ", t.lower().replace("\u2019", "'").replace("\u2018", "'"))
+    t = re.sub(r"\b(my|your|his|her|its|our|their)\b", "one's", t)
+    return re.sub(r"\s+", " ", re.sub(r"\bsomething\b", " ", t)).strip()
+
 def unsuitable(g):
     main = g["senses"][:4]
     first = " ".join(s["gloss"] for s in main[:2])
@@ -123,27 +169,31 @@ def plan():
     alloc_p = allocate(n_phrases, {b: SEED_PHRASES - stock_p[b] for b in BANDS}, weights)
 
     have = {e["term"].lower() for e in entries} | {e.get("uk", {}).get("term", "").lower() for e in entries}
+    known = {norm(t) for t in have if t}
     asked = list(r.get("requests", []))
     if (REFILL / "requests.json").exists():                 # the scale-up path: every reader's requests, pooled
         asked += json.loads((REFILL / "requests.json").read_text())
-    requests = []
+    requests, turned_down = [], []
     for t in asked:
         t = (t.get("term") if isinstance(t, dict) else t or "").strip()
-        if t and t.lower() not in have and t.lower() not in [x.lower() for x in requests]:
+        if not t or norm(t) in known or norm(t) in [norm(x) for x in requests]:
+            continue
+        if t.lower() in rejected:                           # asked for before and turned down (not real English, offensive)
+            turned_down.append(t)
+        else:
             requests.append(t)
+    waiting, requests = requests[REQUESTS:], requests[:REQUESTS]
 
-    # v2: each candidate carries its senses from the sense bank (sense ID, WordNet meaning, difficulty b, Everyday
+    # each candidate carries its senses from the sense bank (sense ID, WordNet meaning, difficulty b, Everyday
     # worthiness W); words that fail the safety gate are dropped, and each band's list is ordered by W
-    import gzip
-    gloss, sc = {}, {}
-    with gzip.open(ROOT / "data/senses.jsonl.gz", "rt", encoding="utf-8") as f:
-        for line in f:
-            row = json.loads(line)
-            gloss[row["sid"]] = row["g"]
-    with gzip.open(ROOT / "data/scores.jsonl.gz", "rt", encoding="utf-8") as f:
-        for line in f:
-            rec = json.loads(line)
-            sc.setdefault(rec["lemma"], []).append(rec)
+    from difficulty import load_rows
+    from score import score_all
+    gloss, main_pos, concrete, sc = {}, {}, {}, {}
+    for row in load_rows():
+        gloss[row["sid"]] = row["g"]
+        main_pos[row["lemma"]], concrete[row["lemma"]] = row.get("dpos"), row.get("conc")
+    for rec in score_all()[0].values():
+        sc.setdefault(rec["lemma"], []).append(rec)
     def senses_of(w):
         out = []
         for rec in sorted(sc.get(w, []), key=lambda r: -((r.get("tracks") or {}).get("everyday", {}).get("W", -1))):
@@ -156,23 +206,28 @@ def plan():
         # best Everyday W among the word's senses; sensitive-topic senses count 0.3 less, and the old bank priority
         # (professional usefulness, tools/build_bank.py) breaks near-ties
         ss = [s["W"] - (0.3 if s["sensitive"] else 0) for s in senses_of(x["w"]) if s["W"] is not None]
-        return (max(ss) if ss else -1) + 0.02 * x.get("s", 0)
-    bank = sorted(bank, key=lambda x: (x["b"], -best_w(x)))
+        # things you can touch (a whirlpool, a placard) are rarely good daily words, whatever they score
+        return (max(ss) if ss else -1) + 0.02 * x.get("s", 0) - 0.15 * max(0, (concrete.get(x["w"]) or 0) - 3)
+    def kind(x):
+        # its usual part of speech (film subtitles), else that of its best sense, else WordNet's
+        best = senses_of(x["w"])
+        return POS.get(main_pos.get(x["w"]) or (best[0]["sid"].split(":")[2] if best else x["pos"][:1]), "noun")
+    stock_pos = Counter(p for p in ((e.get("pos") or "").split(",")[0].strip() for e in entries if e["kind"] == "word") if p in MIX)
+    today_mix = mix(n_words, stock_pos)
 
     candidates, looked = {}, 0
     for b, n in sorted(alloc_w.items()):
-        want, out, tries = n * (SHORTLIST + (1 if b == 7 else 0)), [], 0
-        for x in bank:                                      # within each band, best Everyday worthiness first
-            if x["b"] != b or x["w"] in have or x["w"] in rejected or x["w"] in fakes or x["w"] in blocked:
-                continue
-            if len(out) >= want or tries >= LOOKUPS:
-                break
-            tries += 1; looked += 1
-            g = grounding(x["w"])
-            if unsuitable(g):
-                continue
-            out.append(dict(x, wiktionary=g, step=round((4.6 - x["fz"]) / 0.4, 2), senses=senses_of(x["w"])[:4]))
-        candidates[str(b)] = out
+        pool = {x["w"]: x for x in bank if x["b"] == b and not (x["w"] in have or x["w"] in rejected or x["w"] in fakes or x["w"] in blocked)}
+        ranked = [(x["w"], kind(x)) for x in sorted(pool.values(), key=lambda x: -best_w(x))]
+        facts = {}
+        def suitable(w):
+            if len(facts) >= LOOKUPS:
+                return None
+            facts[w] = grounding(w)
+            return not unsuitable(facts[w])
+        picked = shortlist(ranked, n * (SHORTLIST + (1 if b == 7 else 0)), today_mix, suitable)
+        looked += len(facts)
+        candidates[str(b)] = [dict(pool[w], usual_pos=kind(pool[w]), wiktionary=facts[w], step=round((4.6 - pool[w]["fz"]) / 0.4, 2), senses=senses_of(w)[:4]) for w in picked]
 
     out = {
         "date": datetime.date.today().isoformat(),
@@ -180,7 +235,7 @@ def plan():
         "stock": {"words": {str(b): stock_w[b] for b in BANDS}, "phrases": {str(b): stock_p[b] for b in BANDS}},
         "seed": {"words": SEED, "phrases": SEED_PHRASES, "seeding": seeding},
         "write": {"total": n_words + n_phrases + len(requests), "requested": len(requests),
-                  "words": {str(b): n for b, n in sorted(alloc_w.items())},
+                  "words": {str(b): n for b, n in sorted(alloc_w.items())}, "mix": today_mix,
                   "phrases": {str(b): n for b, n in sorted(alloc_p.items())}},
         "requests": [{"term": t, "wiktionary": grounding(t)} for t in requests],
         "candidates": candidates,
@@ -194,8 +249,14 @@ def plan():
           + "; phrases: " + ", ".join(f"{b}: {stock_p[b]}" for b in BANDS))
     print(f"{'seeding (quota doubled): ' if seeding else ''}write {out['write']['total']} today: {len(requests)} requested, "
           f"words {out['write']['words']}, phrases {out['write']['phrases']}")
+    total = sum(stock_pos.values()) or 1
+    print("parts of speech so far: " + ", ".join(f"{p} {stock_pos[p] / total:.0%} (aim {MIX[p]:.0%})" for p in MIX)
+          + "; today aim for " + ", ".join(f"{n} {p}{'s' if n > 1 else ''}" for p, n in today_mix.items()))
+    if waiting or turned_down:
+        print(f"requests waiting for the next run: {', '.join(waiting) or 'none'}; turned down before: {', '.join(turned_down) or 'none'}")
+    short = {"noun": "n", "adjective": "adj", "verb": "v", "adverb": "adv"}
     for b, xs in candidates.items():
-        print(f"band {b} shortlist ({len(xs)}): " + ", ".join(x["w"] for x in xs))
+        print(f"band {b} shortlist ({len(xs)}): " + ", ".join(f"{x['w']} ({short[x['usual_pos']]})" for x in xs))
     print(f"({looked} Wiktionary checks) plan written to refill/plan.json")
 
 REQUIRED = ["id", "term", "kind", "pos", "ipa", "ipa_uk", "register", "meaning", "pairs", "write", "speak", "confuse", "today",

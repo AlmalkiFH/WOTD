@@ -18,8 +18,10 @@ Subscores (raw, then rank-normalised to 0..1 inside each track's eligible pool s
 Not eligible for any track: specialist-only vocabulary, subject-labelled meanings, see-through forms of commoner
 words, obsolete senses, S = 0. Written entries (data/aliases.json) are always scored and marked `ok` (approved).
 
-Writes data/scores.jsonl.gz (one line per scored sense) and data/scores_summary.json (pool sizes per track).
-Run:  python3 tools/score.py
+score_all() returns the records and writes nothing; it takes a few seconds, so whoever needs scores (tools/build.py,
+tools/refill.py) works them out afresh. The records themselves are not kept in git.
+Run:  python3 tools/score.py       writes data/scores.jsonl.gz (git-ignored, one line per scored sense, to look through)
+                                    and data/scores_summary.json (pool sizes per track)
 """
 import gzip, json, math, re, sys
 from pathlib import Path
@@ -156,15 +158,17 @@ def score_all():
                                 "sensitive": sum(1 for _, rec in pool if rec.get("sens")),
                                 "years_until_repeat_at_pool": round(len(pool) / 365, 1),
                                 "approved_days": approved}
-    body = "".join(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n" for rec in out.values())
-    with open(ROOT / "data/scores.jsonl.gz", "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as f:
-        f.write(body.encode("utf-8"))                 # mtime=0: same content, same bytes (no empty nightly commits)
     summary["blocked_lemmas"] = len({r["lemma"] for r in rows if r.get("safe_tags") or r["lemma"] in block})
-    json.dump(summary, open(ROOT / "data/scores_summary.json", "w"), indent=1)
     return out, summary
 
+def write_summary(summary):
+    (ROOT / "data/scores_summary.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
+
 def main():
-    _, summary = score_all()
+    out, summary = score_all()
+    with gzip.open(ROOT / "data/scores.jsonl.gz", "wt", encoding="utf-8") as f:
+        f.writelines(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n" for rec in out.values())
+    write_summary(summary)
     print(json.dumps({k: v for k, v in summary.items() if k != "difficulty"}, indent=1))
 
 if __name__ == "__main__":

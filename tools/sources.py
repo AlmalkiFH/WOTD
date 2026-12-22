@@ -18,7 +18,7 @@
 
 Licences, citations and versions for the attribution page are in data/sources.json (the manifest).
 """
-import gzip, json, re, time, urllib.request, urllib.parse
+import gzip, json, re, sys, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -247,12 +247,22 @@ def wiktionary(term, pause=0.4):
         a, ab = t[0].lower(), t[:2].lower() if len(t) > 1 else t[0].lower()
         url = "https://kaikki.org/dictionary/English/meaning/{}/{}/{}.jsonl".format(
             urllib.parse.quote(a), urllib.parse.quote(ab), urllib.parse.quote(t))
-        try:
-            with urllib.request.urlopen(url, timeout=30) as r:
-                path.write_bytes(r.read())
-        except Exception:
-            path.write_text("")
+        for wait in (0, 2, 6):                             # a dropped connection must not pass for "not in Wiktionary"
+            time.sleep(wait)
+            try:
+                with urllib.request.urlopen(url, timeout=30) as r:
+                    path.write_bytes(r.read())
+                break
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    path.write_text("")                     # no such entry: remembered
+                    break
+            except Exception:
+                pass
         time.sleep(pause)
+        if not path.exists():
+            print(f"(Wiktionary could not be read for '{term}')", file=sys.stderr)
+            return []
     out = []
     for line in path.read_text(encoding="utf-8").splitlines():
         try:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build data/senses.jsonl.gz: the sense-level word bank (Milestone 1 of docs/PLAN-v2 / the v2 design).
+"""Build data/senses.jsonl.gz: the sense-level word bank.
 
 The unit is a word sense, not a spelling: "table" (to postpone) and "table" (furniture) are separate candidates.
 Every sense gets a stable ID  en:<lemma>:<pos>:<n>  (pos = n, v, adj, adv; n = its order in Open English WordNet
@@ -165,9 +165,10 @@ def main():
     for e in entries:
         if e.get("kind") == "phrase":
             rows.append(entry_row(e, al.get(e["id"]) or f"en:{e['id']}:phrase:1", wk))
-    body = "".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in rows)
-    with open(OUT, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as f:
-        f.write(body.encode("utf-8"))                 # mtime=0: same content, same bytes
+    body = "".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in rows).encode("utf-8")
+    # written only when the content changed: the same content compresses to different bytes on another machine
+    if not OUT.exists() or gzip.decompress(OUT.read_bytes()) != body:
+        OUT.write_bytes(gzip.compress(body, mtime=0))
     n_words = len({r["lemma"] for r in rows if r["kind"] == "word"})
     print(f"senses: {len(rows)} ({n_words} lemmas); with prevalence {sum(1 for r in rows if r['pk'] is not None)}; "
           f"with AoA {sum(1 for r in rows if r['aoa'] is not None)}; safety-tagged lemmas "
