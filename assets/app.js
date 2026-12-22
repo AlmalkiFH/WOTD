@@ -284,7 +284,7 @@
     var easiest = Math.min.apply(null, DATA.entries.map(P.coord).filter(function (v) { return v != null; }));
     var below = P.deliveryPoint(prof) < easiest - 0.75;
     return '<div class="lvl"><p class="lvl-code">' + esc(c.code) + '</p><p class="lvl-desc">' + esc(c.desc)
-      + (towards(c) ? ' &middot; ' + esc(towards(c)) : '') + '</p></div>'
+      + (towards(c) ? ', ' + esc(towards(c)) : '') + '</p></div>'
       + '<div class="scale" role="img" aria-label="Your level: ' + esc(levelText(c)) + '.">'
       + '<div class="cells">' + cells + '</div>'
       + '<div class="labels">' + CELLS.map(function (n) { return '<span>' + n + '</span>'; }).join('') + '</div></div>'
@@ -460,43 +460,42 @@
     }).join('') + '</ul>';
   }
   function codeForm() {
-    return '<form id="code-import" class="addw"><input type="text" id="code-import-in" maxlength="40" placeholder="e.g. R369 3VWV" autocomplete="off" autocapitalize="characters" spellcheck="false" style="text-transform:uppercase;letter-spacing:1px;text-align:center" aria-label="Profile code from another device"><button class="btn primary" type="submit">Use</button></form>';
+    return '<form id="code-import" class="addw"><input type="text" id="code-import-in" maxlength="40" placeholder="e.g. R369 3VWV" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Profile code from another device"><button class="btn" type="submit">Use code</button></form>';
   }
   function vProfile() {
-    var p = S.profile, h = '<h1 class="page-title">Profile</h1>';
-    h += '<section class="set"><h2>Your English</h2>' + regionSwitch()
-      + '<p class="small">Sets spelling, pronunciation, voice and example sentences, and leaves out phrases only used in the other variety.</p></section>';
+    var p = S.profile, nSeen = S.history.length, nUsed = Object.keys(usedIt()).length, nFav = store.get('favs', []).length;
+    var h = '<h1 class="page-title">Profile</h1><p class="lede">' + nSeen + (nSeen === 1 ? ' word' : ' words') + ' so far, '
+      + nUsed + ' used in real life, ' + nFav + ' saved.</p>';
     h += '<section class="set"><h2>Your level</h2>';
     if (p) {
       h += scaleHTML(p);
       var ready = P.stockFor(p, DATA, S.history, R());
       h += '<p class="small">' + (ready >= 14 ? 'About ' + Math.floor(ready / 7) + ' weeks' : ready + (ready === 1 ? ' day' : ' days'))
-        + ' of words ready at your level. New ones are written every day, for every level.</p>';
-      h += '<p class="small">CEFR is the scale TOEFL and IELTS scores map to, from A1 (beginner) to C2. You reach a level when you recognise about 80% of its words; the last cell is the native-speaker range.</p>';
-      h += '<p class="small">Set on ' + esc(prettyDate(p.at.slice(0, 10))) + ' from 20 swipes'
-        + (p.ratings ? '; tuned by ' + p.ratings + (p.ratings === 1 ? ' rating' : ' ratings') : '') + '. Each “too easy”, “just right” or “too obscure” moves it a little, less as it settles.</p>';
-      h += wordList('Know it, don’t use it:', p.targetWords);
-      h += '<p><a class="btn primary" href="#/level">Redo the 20 swipes</a></p>';
+        + ' of words are ready at your level. New ones are written every day, for every level.</p>';
+      h += '<details class="more"><summary>How the level works</summary><p class="small">CEFR is the scale TOEFL and IELTS scores map to, from A1 (beginner) to C2. You reach a level when you recognise about 80% of its words; the last cell is the native-speaker range.</p>';
+      h += '<p class="small">Yours was set on ' + esc(prettyDate(p.at.slice(0, 10))) + ' from 20 swipes'
+        + (p.ratings ? ' and tuned by ' + p.ratings + (p.ratings === 1 ? ' rating' : ' ratings') : '') + '. Each “too easy”, “just right” or “too obscure” moves it a little, less as it settles.</p>';
+      h += wordList('Words you know but don’t use', p.targetWords) + '</details>';
+      h += '<p class="acts"><a class="btn" href="#/level">Redo the 20 swipes</a></p>';
     } else {
-      h += '<p>You haven’t taken the level test yet, so daily words follow the default order.</p><p><a class="btn primary" href="#/level">Take the 20-swipe test</a></p>';
+      h += '<p>You haven’t taken the level test yet, so daily words follow the default order.</p><p class="acts"><a class="btn primary" href="#/level">Take the 20-swipe test</a></p>';
     }
     h += '</section>';
-    h += '<section class="set"><h2>Add a word</h2><p class="small">Met a word you want to own? Add it. If it’s already in Aptly it becomes your next word; if not, it is written up in the next daily top-up.</p>'
-      + '<form class="addw" id="addw"><input type="text" id="addw-in" maxlength="40" placeholder="e.g. perfunctory" autocomplete="off" autocapitalize="none" aria-label="Word or phrase to add"><button class="btn primary" type="submit">Add</button></form>'
+    h += '<section class="set"><h2>Add a word</h2><p class="small">Met a word you want to own? If it’s already in Aptly, it becomes your next word; if not, it is written up in the next daily top-up.</p>'
+      + '<form class="addw" id="addw"><input type="text" id="addw-in" maxlength="40" placeholder="e.g. perfunctory" autocomplete="off" autocapitalize="none" aria-label="Word or phrase to add"><button class="btn" type="submit">Add</button></form>'
       + requestsHTML() + '</section>';
-    var nSeen = S.history.length, nUsed = Object.keys(usedIt()).length, nFav = store.get('favs', []).length;
-    h += '<section class="set"><h2>So far</h2><p class="stats"><span><b>' + nSeen + '</b> ' + (nSeen === 1 ? 'word' : 'words') + '</span><span><b>' + nUsed + '</b> used in real life</span><span><b>' + nFav + '</b> saved</span></p></section>';
+    h += '<section class="set"><h2>Your English</h2>' + regionSwitch()
+      + '<p class="small">Sets spelling, pronunciation, voice and example sentences, and leaves out phrases only used in the other variety.</p></section>';
     h += '<section class="set"><h2>Daily alert</h2><p class="small">12:30 PM Riyadh time. Turn it on or off with the bell at the top.</p></section>';
     // one profile, one code: restores the profile on another device and keeps them in step; the widget follows it
-    h += '<section class="set"><h2>Your profile</h2>';
-    if (S.code) h += '<p class="small">Profile code:</p><p class="sync-code" id="profile-code">' + esc(X.showCode(S.code)) + '</p>'
-      + '<p class="acts" style="margin-top:10px"><button class="btn" type="button" data-copycode="1">Copy code</button></p>'
+    h += '<section class="set"><h2>Your profile code</h2>';
+    if (S.code) h += '<div class="code-row"><p class="sync-code" id="profile-code">' + esc(X.showCode(S.code)) + '</p>'
+      + '<button class="btn" type="button" data-copycode="1">Copy code</button></div>'
       + '<p class="small muted" id="sync-status">' + esc(syncedText()) + '</p>';
-    h += '<p class="small">Your level, words, favourites, ratings, “used it” marks, requests and skips are kept in this profile. Enter its code on another device and both stay in step; the Home Screen widget follows it too.</p>'
-      + '<p class="small" style="margin-top:16px">Have a code from another device? (An old 5-character seed code works here too.)</p>' + codeForm() + '</section>';
-    h += '<section class="set"><h2>On iPhone</h2><p class="small">Safari and the Home Screen app keep separate data. Enter your profile code in both and they share one profile.</p></section>';
-    h += '<p class="small muted">Your profile is kept at Aptly’s alert service under its code, with no name attached, so it can follow you between devices. Its level and requested words also tell the daily top-up which levels to write for.</p>';
-    h += '<details class="credits small muted"><summary>Version ' + VERSION + ' &middot; Sources and licences</summary>'
+    h += '<p class="small">Enter it on another device and both stay in step: level, words, favourites, ratings, “used it” marks, requests and skips. The Home Screen widget follows it too. On iPhone, Safari and the Home Screen app keep separate data, so enter it in both.</p>'
+      + '<p class="small">Your profile is kept at Aptly’s alert service under this code, with no name attached. Its level and requested words also guide which words get written.</p>'
+      + '<p class="ask">Have a code from another device?</p>' + codeForm() + '<p class="small muted">An old 5-character seed code works here too.</p></section>';
+    h += '<details class="more colophon"><summary>Version ' + VERSION + ' &middot; Sources and licences</summary>'
       + '<p>Aptly is free. Its words are written in-house; facts and scores come from these open sources:</p><ul>' + CREDITS.map(function (c) { return '<li>' + c + '</li>'; }).join('') + '</ul></details>';
     view.innerHTML = h;
   }
@@ -509,15 +508,15 @@
       + '<p class="kicker"><span>' + (redo ? 'Redo your level' : 'Welcome to Aptly') + '</span></p>'
       + '<h1 class="page-title">Find your level</h1>'
       + '<p class="lede">20 words, one at a time, with no meanings. Say how well you know each one. The cards adapt as you go, so most of them land near your edge: the words worth learning next.</p>'
-      + '<p class="small"><b>Your English:</b></p>' + regionSwitch()
       + '<ul class="legend">'
-      + '<li><span class="k k-use">&rarr;</span><span><b>Swipe right</b> if you use it.</span></li>'
-      + '<li><span class="k k-know">&uarr;</span><span><b>Swipe up</b> if you know it but don’t use it.</span></li>'
-      + '<li><span class="k k-unk">&larr;</span><span><b>Swipe left</b> if you don’t know it.</span></li></ul>'
+      + '<li><span class="k k-use">' + ICON.arrow + '</span><span><b>Swipe right</b> if you use it.</span></li>'
+      + '<li><span class="k k-know">' + ICON.arrow + '</span><span><b>Swipe up</b> if you know it but don’t use it.</span></li>'
+      + '<li><span class="k k-unk">' + ICON.arrow + '</span><span><b>Swipe left</b> if you don’t know it.</span></li></ul>'
       + '<p class="small">Two of the 20 are made-up words, as in real vocabulary tests. Claiming to know one lowers your level a little, to allow for guessing.</p>'
+      + '<div class="field"><span>Your English</span>' + regionSwitch() + '</div>'
       + '<p class="acts"><button class="btn primary" type="button" data-test="start">Start</button>'
       + (redo ? '<a class="btn" href="#/profile">Cancel</a>' : '<button class="btn" type="button" data-test="skip">Not now</button>') + '</p>'
-      + (redo || !syncReady() ? '' : '<p class="small" style="margin-top:22px"><b>Already use Aptly on another device?</b> Enter your profile code instead of taking the test.</p>' + codeForm())
+      + (redo || !syncReady() ? '' : '<div class="sec"><h2>Already use Aptly on another device?</h2><p class="small">Enter your profile code instead of taking the test.</p>' + codeForm() + '</div>')
       + '</div>';
   }
   function vLevelDeck() {
@@ -527,9 +526,9 @@
       + '<div class="progress"><span id="deck-bar"></span></div>'
       + '<div class="stage" id="stage"></div>'
       + '<div class="deck-btns">'
-      + '<button type="button" class="dbtn unk" data-ans="unknown"><span>&larr;</span>Don’t know</button>'
-      + '<button type="button" class="dbtn know" data-ans="know"><span>&uarr;</span>Know it</button>'
-      + '<button type="button" class="dbtn use" data-ans="use"><span>&rarr;</span>Use it</button></div></div>';
+      + '<button type="button" class="dbtn unk" data-ans="unknown"><span>' + ICON.arrow + '</span>Don’t know</button>'
+      + '<button type="button" class="dbtn know" data-ans="know"><span>' + ICON.arrow + '</span>Know it</button>'
+      + '<button type="button" class="dbtn use" data-ans="use"><span>' + ICON.arrow + '</span>Use it</button></div></div>';
     nextCard();
   }
   function cardWord(c) {   // British spelling on the card when set to British English
@@ -547,7 +546,7 @@
     document.getElementById('stage').innerHTML = '<div class="swipe-card" id="card" tabindex="0" aria-label="' + esc(w) + '">'
       + '<span class="stamp s-use">Use it</span><span class="stamp s-unk">Don’t know</span><span class="stamp s-know">Know it</span>'
       + '<p class="sw-word' + (w.length > 12 ? ' long' : '') + '">' + esc(w) + '</p>'
-      + (n === 1 ? '<p class="sw-hint">&larr; don’t know &nbsp;&middot;&nbsp; &uarr; know it &nbsp;&middot;&nbsp; use it &rarr;</p>' : '') + '</div>';
+      + (n === 1 ? '<p class="sw-hint">Swipe the card, or use the buttons</p>' : '') + '</div>';
     T.busy = false;
     attachSwipe(document.getElementById('card'));
   }
@@ -594,12 +593,12 @@
     P.kvSet('profile', prof).then(reload).then(function () {
       sendProfile();
       var fk = prof.fakes, claimed = prof.fakesClaimed;
-      var h = '<p class="kicker"><span>Your level</span></p><h1 class="page-title">Done</h1>' + scaleHTML(prof);
+      var h = '<h1 class="page-title">Your level</h1>' + scaleHTML(prof);
       h += '<p class="small">' + (hadToday ? 'Today’s word stays as it is; your new level starts tomorrow.' : 'Your first word at this level is ready now.')
         + ' From here, every rating you give fine-tunes it.</p>';
       h += '<p class="small">Made-up words: <i>' + fk.map(function (f) { return esc(f.w); }).join('</i> and <i>') + '</i>. '
         + (claimed ? 'You marked ' + (claimed === 1 ? 'one' : 'both') + ' as known, so your level was lowered ' + (claimed === 1 ? 'a little' : 'a bit more') + ' to allow for guessing.' : 'You spotted both.') + '</p>';
-      h += wordList('Know it, don’t use it (these come first):', prof.targetWords) + wordList('Don’t know:', prof.unknownWords) + wordList('Use it already (skipped):', prof.usedWords);
+      h += wordList('Know it, don’t use it (these come first)', prof.targetWords) + wordList('Don’t know', prof.unknownWords) + wordList('Use it already (skipped)', prof.usedWords);
       h += '<p class="acts"><a class="btn primary" href="#/today">See today’s word</a><a class="btn" href="#/profile">Profile</a></p>';
       view.innerHTML = h; window.scrollTo(0, 0);
     });
@@ -1109,8 +1108,8 @@
       var st = state();
       if (st === 'install') return open('<p class="bp-head">Daily alert</p><p>On iPhone, alerts work from the Home Screen app. Tap <b>Share</b>, then <b>Add to Home Screen</b>, and open Aptly from there.</p>');
       if (st === 'blocked') return open('<p class="bp-head">Alerts are blocked</p><p>Allow notifications for Aptly in your phone settings, then tap the bell again.</p>');
-      if (st === 'off') return open('<p class="bp-head">Daily alert</p><p>Get the day\'s word at 12:30 PM Riyadh time. Nothing else, and you can turn it off here any time.</p><p class="bp-acts"><button class="btn primary" type="button" data-a="on">Turn on</button></p>');
-      open('<p class="bp-head">Daily alert is on</p><p>The day\'s word arrives at 12:30 PM Riyadh time.</p><p class="bp-acts"><button class="btn" type="button" data-a="test">Send a test</button><button class="btn" type="button" data-a="off">Turn off</button></p>');
+      if (st === 'off') return open('<p class="bp-head">Daily alert</p><p>Get the day’s word at 12:30 PM Riyadh time. Nothing else, and you can turn it off here any time.</p><p class="bp-acts"><button class="btn primary" type="button" data-a="on">Turn on</button></p>');
+      open('<p class="bp-head">Daily alert is on</p><p>The day’s word arrives at 12:30 PM Riyadh time.</p><p class="bp-acts"><button class="btn" type="button" data-a="test">Send a test</button><button class="btn" type="button" data-a="off">Turn off</button></p>');
     }
     pop.addEventListener('click', function (e) {
       var t = e.target.closest('button[data-a]'); if (!t || busy) return;
