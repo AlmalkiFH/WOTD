@@ -245,6 +245,21 @@ def deleting_the_profile(b):
     q.close(); p.close()
 
 
+def a_look_around_leaves_nothing(b):
+    kept = lambda: [k for k in control("/__dump") if k.startswith("p:")]
+    p = Phone(b); p.go("today")
+    for h in ("review", "library/archive", "w/candid", "level", "today"):
+        p.go(h)
+    p.page.wait_for_timeout(1500); p.back_from_background(); p.page.wait_for_timeout(1500); assert kept() == [], "a visit is not registered"
+    p.go("profile"); p.synced(); assert len(kept()) == 1 and "Synced" in p.text("#sync-status"), "the code that Profile shows works elsewhere"
+    p.close(); control("/__clear")
+    for act in ("p.go('today'); p.page.click('.star')", "p.go('today'); p.page.click('[data-rate=easy]')", "p.go('today'); p.page.click('[data-used]')"):
+        p = Phone(b); exec(act); p.synced(); assert len(kept()) == 1, act; p.close(); control("/__clear")
+    # on the second day too
+    p = Phone(b); p.go("today"); p.page.evaluate("WOTD.historyAdd({date: WOTD.addDays(WOTD.riyadhDate(), -1), id: 'candid', no: 1, day: 1, theta: 3.6, region: 'us'})")
+    p.page.reload(); p.page.wait_for_selector(".headword"); p.synced(); assert len(kept()) == 1; p.close()
+
+
 def codes(b):
     p = Phone(b); p.reader(12); p.go("profile")
     p.page.fill("#code-import-in", "HELLO"); p.page.click("#code-import button"); p.page.wait_for_timeout(300)
@@ -340,7 +355,7 @@ def every_page_is_accessible(b):
 
 
 TESTS = [first_visit_and_level_test, odd_addresses, back_goes_where_you_came_from, a_slow_page_does_not_cover_the_next, returning_keeps_your_place, review_remembers_answers,
-         ratings_and_skips_reach_other_devices, lost_or_old_copy_at_the_service, deleting_the_profile, codes, asking_for_words, small_things, daily_alert,
+         ratings_and_skips_reach_other_devices, lost_or_old_copy_at_the_service, deleting_the_profile, a_look_around_leaves_nothing, codes, asking_for_words, small_things, daily_alert,
          offline_and_weak_signal, database_connection_lost, every_page_is_accessible]
 
 if __name__ == "__main__":

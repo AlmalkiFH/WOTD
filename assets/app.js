@@ -561,6 +561,7 @@
     h += '<details class="more colophon"><summary>Version ' + VERSION + ' &middot; Sources and licences</summary>'
       + '<p>Aptly is free. Its words are written in-house; facts and scores come from these open sources:</p><ul>' + CREDITS.map(function (c) { return '<li>' + c + '</li>'; }).join('') + '</ul></details>';
     view.innerHTML = h;
+    if (S.code && !syncBase().synced) scheduleSync(0);                 // the code on this page has to work on the other device
   }
 
   // ---------- the 20-swipe level test ----------
@@ -699,15 +700,22 @@
   function syncBase() { return store.get('syncBase', null) || { synced: false, entries: {} }; }
   function serviceReady() { return !!(PUSH && DATA && X); }
   function syncReady() { return serviceReady() && !!S.code; }
+  // someone who only looks around leaves nothing at the service: a profile starts there with a level, a saved, rated or
+  // used word, a review, a request or a second day, and when Profile is opened, which shows its code
+  function begun() {
+    if (store.get('syncBase', null) || S.profile || S.history.length > 1 || pageOf() === 'profile') return true;
+    var st = localState();
+    return [st.favs, st.ratings, st.usedIt, st.reviews, st.requests].some(function (x) { return Object.keys(x).length > 0; });
+  }
   function relevelFn(p) { P.migrate(p); return P.relevel(p, DATA); }
   // force: also when nothing changed here (to fetch what changed on the other devices)
   function scheduleSync(ms, force) {
-    if (!syncReady()) return;
+    if (!syncReady() || !begun()) return;
     if (!force) { var b = syncBase(), now = Date.now(); if (b.synced && !Object.keys(X.diff(X.values(localState(), b, now), b, now)).length) return; }
     clearTimeout(SYNC.timer); SYNC.timer = setTimeout(syncNow, ms == null ? 1200 : ms);
   }
   function syncNow() {
-    if (!syncReady()) return Promise.resolve();
+    if (!syncReady() || !begun()) return Promise.resolve();
     if (SYNC.busy) { SYNC.again = true; return SYNC.run; }
     SYNC.busy = true; clearTimeout(SYNC.timer);
     var base = syncBase(), now0 = Date.now(), st0 = localState(), again = {}, code = S.code;
@@ -1209,7 +1217,7 @@
 
   // Updates: look for a new version every time the app comes to the front, and reload once when it takes over; if you
   // are in the middle of something, the next time you come back to the app
-  var VERSION = '25 · 22 Dec 2026';
+  var VERSION = '26 · 22 Dec 2026';
   if ('serviceWorker' in navigator) {
     var hadController = !!navigator.serviceWorker.controller, update = false;
     var takeOver = function () { if (update && !midway()) { update = false; location.reload(); } };
