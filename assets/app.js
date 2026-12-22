@@ -359,11 +359,8 @@
       store.set('reviewed', today()); paintDot(); scheduleSync();
       var h = '<h1 class="page-title">Review</h1>';
       if (items.length) h += '<p class="lede">Before you look, say the meaning and one sentence using it, out loud or in your head.</p>';
-      else {
-        var next = 4 - S.history.length;
-        h += '<p class="lede">Nothing to review today.</p><p>Each word comes back here 3, 10 and 30 days after it first appears'
-          + (next >= 1 ? ', starting ' + (next === 1 ? 'tomorrow' : 'in ' + next + ' days') : '') + '. Saved words come back here too; words you’ve marked “I used it” don’t need to.</p>';
-      }
+      else h += '<p class="lede">Nothing to review today.</p><p>A word first comes back here 3 days after its day, then 10 and 30 days later for as long as you know it. Saved words fill the quiet days; words you’ve marked “I used it” don’t need to.</p>'
+        + '<ol class="steps" aria-hidden="true"><li>3 days</li><li>10 days</li><li>30 days</li></ol>';
       items.forEach(function (it, i) {
         var e = V(it.e);
         h += '<article class="card" data-card="' + i + '"><p class="when">' + it.when + '</p><p class="t">' + esc(e.term) + '</p>'
@@ -911,7 +908,7 @@
           y += 40; if (draw) { x.fillStyle = RULE; x.fillRect(M, y, IN, 2); }
           y += 8; font('54'); wrap(x, e.meaning, IN).slice(0, 5).forEach(function (l) { y += 70; put(l, M, INK); });
           // the example, with the word itself in bold italic as in the app
-          var s = e.write, m = findTerm(s, e.term) || { i: s.length, n: 0 }, sp = /\s$/.test(s.slice(0, m.i)) ? ' ' : '', px = M;
+          var s = e.write, m = (P.findTerm || findTerm)(s, e.term) || { i: s.length, n: 0 }, sp = /\s$/.test(s.slice(0, m.i)) ? ' ' : '', px = M;
           y += 96;
           [['“' + s.slice(0, m.i).replace(/\s+$/, ''), '46', INK2], [sp + s.substr(m.i, m.n), 'italic 600 46', INK], [s.slice(m.i + m.n) + '”', '46', INK2]].forEach(function (run) {
             font(run[1]);
@@ -1121,8 +1118,8 @@
       var st = state();
       if (st === 'install') return open('<p class="bp-head">Daily alert</p><p>On iPhone, alerts work from the Home Screen app. Tap <b>Share</b>, then <b>Add to Home Screen</b>, and open Aptly from there.</p>');
       if (st === 'blocked') return open('<p class="bp-head">Alerts are blocked</p><p>Allow notifications for Aptly in your phone settings, then tap the bell again.</p>');
-      if (st === 'off') return open('<p class="bp-head">Daily alert</p><p>Get the day’s word at 12:30 PM Riyadh time. Nothing else, and you can turn it off here any time.</p><p class="bp-acts"><button class="btn primary" type="button" data-a="on">Turn on</button></p>');
-      open('<p class="bp-head">Daily alert is on</p><p>The day’s word arrives at 12:30 PM Riyadh time.</p><p class="bp-acts"><button class="btn" type="button" data-a="test">Send a test</button><button class="btn" type="button" data-a="off">Turn off</button></p>');
+      if (st === 'off') return open('<p class="bp-head">Daily alert</p><p>Get the day\'s word at 12:30 PM Riyadh time. Nothing else, and you can turn it off here any time.</p><p class="bp-acts"><button class="btn primary" type="button" data-a="on">Turn on</button></p>');
+      open('<p class="bp-head">Daily alert is on</p><p>The day\'s word arrives at 12:30 PM Riyadh time.</p><p class="bp-acts"><button class="btn" type="button" data-a="test">Send a test</button><button class="btn" type="button" data-a="off">Turn off</button></p>');
     }
     pop.addEventListener('click', function (e) {
       var t = e.target.closest('button[data-a]'); if (!t || busy) return;
