@@ -194,7 +194,7 @@
     var rating = store.get('r:' + e.id, null), used = usedIt()[e.id];
     var h = '<article class="entry"><p class="kicker">' + kicker(e, opts)
       + (rec ? '<span class="day">No. ' + rec.no + (opts.isToday ? '' : ', ' + esc(prettyDate(rec.date))) + '</span>' : '') + '</p>';
-    h += '<div class="headword"><h1' + (e.term.length > 16 ? ' class="long"' : '') + '>' + esc(e.term) + '</h1>'
+    h += '<div class="headword"><h1' + (e.term.length > 16 ? ' class="long"' : '') + '>' + esc(e.term).replace(/-/g, '-&#8288;') + '</h1>'
       + '<button class="star" type="button" data-fav="' + e.id + '" aria-pressed="' + fav + '" aria-label="Save to favourites">' + ICON.star + '</button></div>';
     h += '<p class="sound"><span class="ipa">' + esc(e.ipa) + '</span>'
       + (e.respell ? ' <span class="respell" title="Say it like this; the capitals are stressed">' + esc(e.respell) + '</span>' : '')
@@ -880,47 +880,58 @@
     var key = id + '|' + R();
     if (CARDS[key] || !document.createElement('canvas').toBlob) return Promise.resolve(CARDS[key] || null);
     var e = V(F(id)); if (!e.write) return Promise.resolve(null);
-    var serif = '"EB Garamond", Georgia, serif';
-    return (document.fonts ? Promise.all(['600 120px', 'italic 44px', '44px'].map(function (f) { return document.fonts.load(f + ' "EB Garamond"'); })).catch(function () {}) : Promise.resolve())
+    var serif = '"EB Garamond", "EB Garamond Greek", Georgia, serif', said = e.term + e.ipa;    // the IPA is in other font files
+    return (document.fonts ? Promise.all(['600 40px', '500 40px', 'italic 40px', 'italic 600 40px', '40px'].map(function (f) { return document.fonts.load(f + ' ' + serif, said); })).catch(function () {}) : Promise.resolve())
       .then(function () {
-        var W = 1080, H = 1350, M = 96, c = document.createElement('canvas'); c.width = W; c.height = H;
-        var x = c.getContext('2d'), y = 0;
+        var W = 1080, H = 1350, M = 90, IN = W - 2 * M, INK = '#1E1A14', INK2 = '#4A4235', MUTED = '#675D4B', RED = '#8E2B1F', RULE = '#D8CEB6';
+        var c = document.createElement('canvas'); c.width = W; c.height = H;
+        var x = c.getContext('2d'); x.textBaseline = 'alphabetic';
+        function font(f) { x.font = f + 'px ' + serif; }
         x.fillStyle = '#F6F1E4'; x.fillRect(0, 0, W, H);
-        x.fillStyle = '#8E2B1F'; x.fillRect(0, 0, W, 14);
-        x.textBaseline = 'alphabetic';
-        x.font = '600 30px -apple-system, "Segoe UI", Roboto, Arial, sans-serif'; x.fillStyle = '#8E2B1F';
-        x.fillText((e.kind === 'phrase' ? 'PHRASE OF THE DAY' : 'WORD OF THE DAY').split('').join(String.fromCharCode(8202)), M, 150);
-        // the word block is laid out once to measure it, then drawn centred between the label and the footer
-        function block(draw, y) {
-          function put(t, px, py) { if (draw) x.fillText(t, px, py); }
-          var size = 130; x.font = '600 ' + size + 'px ' + serif;
-          while (x.measureText(e.term).width > W - 2 * M && size > 60) { size -= 6; x.font = '600 ' + size + 'px ' + serif; }
-          x.fillStyle = '#1E1A14'; y += size;
-          wrap(x, e.term, W - 2 * M).forEach(function (l, i) { if (i) y += size * 1.05; put(l, M, y); }); y += 70;
-          x.font = '40px ' + serif; x.fillStyle = '#786E5B';
-          put([e.ipa, e.pos].filter(Boolean).join('   ·   '), M, y); y += 50;
-          x.fillStyle = '#D8CEB6'; if (draw) x.fillRect(M, y, W - 2 * M, 2); y += 90;
-          x.font = '50px ' + serif; x.fillStyle = '#1E1A14';
-          wrap(x, e.meaning, W - 2 * M).slice(0, 5).forEach(function (l) { put(l, M, y); y += 66; });
-          y += 50;
-          x.font = 'italic 44px ' + serif;
-          var ex = wrap(x, '“' + e.write + '”', W - 2 * M - 34).slice(0, 6);
-          x.fillStyle = '#8E2B1F'; if (draw) x.fillRect(M, y - 44, 6, ex.length * 60 - 8); x.fillStyle = '#4A4235';
-          ex.forEach(function (l) { put(l, M + 34, y); y += 60; });
-          if (e.pairs && e.pairs.length) {
-            y += 40; x.font = '600 26px -apple-system, "Segoe UI", Roboto, Arial, sans-serif'; x.fillStyle = '#8E2B1F';
-            put('GOES WITH', M, y); y += 52; x.font = '40px ' + serif; x.fillStyle = '#4A4235';
-            wrap(x, e.pairs.slice(0, 3).join('  ·  '), W - 2 * M).slice(0, 2).forEach(function (l) { put(l, M, y); y += 54; });
+        x.fillStyle = RED; x.fillRect(0, 0, W, 14);
+        font('500 42'); x.fillText(e.kind === 'phrase' ? 'Phrase of the day' : 'Word of the day', M, 138);
+        // the entry, set once to measure it and once to draw it; k: how many of its collocations are shown
+        function block(draw, y, k) {
+          function put(t, px, col) { if (draw) { x.fillStyle = col; x.fillText(t, px, y); } }
+          // the headword: as large as it goes on one line; a phrase that would get small there takes two even lines
+          var size = 176, most = 1, lines, bw = IN;
+          for (;; size -= 4) {
+            font('600 ' + size); lines = wrap(x, e.term, IN);
+            if (size <= 80 || (lines.length <= most && lines.every(function (l) { return x.measureText(l).width <= IN; }))) break;
+            if (most === 1 && size <= 116 && e.term.indexOf(' ') > 0) { most = 2; size = 140; }
+          }
+          while (lines.length > 1 && bw > 300 && wrap(x, e.term, bw - 12).length === lines.length) bw -= 12;
+          y += size * 0.72;
+          wrap(x, e.term, bw).forEach(function (l, i) { if (i) y += size * 1.02; put(l, M, INK); });
+          y += size * 0.25 + 62;
+          font('44'); put(e.ipa, M, INK2); var w = x.measureText(e.ipa).width;
+          font('italic 44'); put(e.pos, M + w + 26, MUTED);
+          y += 40; if (draw) { x.fillStyle = RULE; x.fillRect(M, y, IN, 2); }
+          y += 8; font('54'); wrap(x, e.meaning, IN).slice(0, 5).forEach(function (l) { y += 70; put(l, M, INK); });
+          // the example, with the word itself in bold italic as in the app
+          var s = e.write, m = findTerm(s, e.term) || { i: s.length, n: 0 }, sp = /\s$/.test(s.slice(0, m.i)) ? ' ' : '', px = M;
+          y += 96;
+          [['“' + s.slice(0, m.i).replace(/\s+$/, ''), '46', INK2], [sp + s.substr(m.i, m.n), 'italic 600 46', INK], [s.slice(m.i + m.n) + '”', '46', INK2]].forEach(function (run) {
+            font(run[1]);
+            run[0].split(/(?=\s)/).forEach(function (t) {
+              if (px > M && /^\s/.test(t) && px + x.measureText(t).width > W - M) { px = M; y += 61; t = t.slice(1); }
+              put(t, px, run[2]); px += x.measureText(t).width;
+            });
+          });
+          if (k) {
+            y += 88; font('600 38'); put('Goes with', M, MUTED); y += 4;
+            font('44'); e.pairs.slice(0, k).forEach(function (p) { y += 57; put(p, M, INK2); });
           }
           return y;
         }
-        var top = 190, bottom = H - 170, h = block(false, 0);
-        block(true, top + Math.max(0, (bottom - top - h) / 2));
-        x.font = '600 44px ' + serif; x.fillStyle = '#1E1A14'; x.fillText('Aptly', M, H - 90);
-        var aw = x.measureText('Aptly').width; x.fillStyle = '#8E2B1F'; x.fillText('.', M + aw, H - 90); x.fillStyle = '#1E1A14';
-        x.font = '30px -apple-system, "Segoe UI", Roboto, Arial, sans-serif'; x.fillStyle = '#786E5B';
-        var site = location.host + location.pathname.replace(/index\.html$/, '').replace(/\/$/, '');
-        x.textAlign = 'right'; x.fillText(site, W - M, H - 92); x.textAlign = 'left';
+        var top = 196, bottom = H - 206, k = Math.min(3, (e.pairs || []).length);      // drop a collocation rather than cut one short
+        while (k && top + block(false, 0, k) > bottom) k--;
+        block(true, top + Math.max(0, (bottom - top - block(false, 0, k)) * 0.36), k);
+        x.fillStyle = RULE; x.fillRect(M, H - 152, IN, 2);
+        font('600 50'); x.fillStyle = INK; x.fillText('Aptly', M, H - 80);
+        var aw = x.measureText('Aptly').width; x.fillStyle = RED; x.fillText('.', M + aw, H - 80);
+        font('38'); x.fillStyle = MUTED; x.textAlign = 'right';
+        x.fillText(location.host + location.pathname.replace(/index\.html$/, '').replace(/\/$/, ''), W - M, H - 80);
         return new Promise(function (ok) { c.toBlob(ok, 'image/png'); });
       }).then(function (blob) {
         if (!blob) return null;
