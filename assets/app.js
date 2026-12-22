@@ -120,7 +120,7 @@
     } else return '';
     var name = ['', 'Rare', 'Uncommon', 'Common', 'Everyday'][lv], bars = '';
     for (var i = 1; i <= 4; i++) bars += '<rect x="' + (i * 4.5 - 4.5) + '" y="' + (13 - i * 3) + '" width="3" height="' + (i * 3) + '" rx="1"' + (i <= lv ? '' : ' class="off"') + '/>';
-    return '<button type="button" class="reg freq-chip" data-freq="' + esc(tip) + '" title="' + esc(tip) + '" aria-label="' + esc(name + '. ' + tip) + '">'
+    return '<button type="button" class="freq-chip" data-freq="' + esc(tip) + '" title="' + esc(tip) + '" aria-label="' + esc(name + '. ' + tip) + '">'
       + '<svg viewBox="0 0 17 13" aria-hidden="true">' + bars + '</svg>' + name + '</button>';
   }
   // YouGlish finds the word in real YouTube clips, filtered to American or British speakers
@@ -136,6 +136,7 @@
     share: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4M6 12v7h12v-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     skip: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l7 6-7 6zM16 6v12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>',
     video: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 9.5v5l4.5-2.5z" fill="currentColor"/></svg>',
+    arrow: '<svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5.5M11 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     pen: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4.5l4 4L9 19H5v-4zM13.5 6.5l4 4"/></svg>',
     talk: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14A1.5 1.5 0 0 1 20.5 7v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/></svg>',
     target: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1.2" class="fill"/></svg>',
@@ -175,28 +176,32 @@
   }
 
   // ---------- the entry ----------
+  // the line above the headword: what today's entry is, or the way back
+  function kicker(e, opts) {
+    return opts.back ? '<a class="back" href="' + opts.back + '">' + ICON.arrow + 'Back</a>'
+      : '<span>' + (e.kind === 'phrase' ? 'Phrase of the day' : 'Word of the day') + '</span>';
+  }
   function entryHTML(e0, rec, opts) {
     opts = opts || {};
     if (!e0.write) {                       // offline and this word was never opened: the index line is all we have
       var v = V(e0);
-      return (opts.back ? '<a class="back" href="' + opts.back + '">&larr; Back</a>' : '')
-        + '<p class="kicker"><span>' + (opts.label || (v.kind === 'phrase' ? 'Phrase of the day' : 'Word of the day')) + '</span></p>'
-        + '<div class="headword"><h1>' + esc(v.term) + '</h1></div><p class="meaning">' + esc(v.meaning) + '</p>'
-        + '<p class="small muted">The examples and notes load when you’re back online.</p>';
+      return '<article class="entry"><p class="kicker">' + kicker(v, opts) + '</p>'
+        + '<div class="headword"><h1' + (v.term.length > 16 ? ' class="long"' : '') + '>' + esc(v.term) + '</h1></div>'
+        + '<p class="meaning">' + esc(v.meaning) + '</p>'
+        + '<p class="small muted">The examples and notes load when you’re back online.</p></article>';
     }
     var e = V(e0), favs = store.get('favs', []), fav = favs.indexOf(e.id) >= 0;
     var rating = store.get('r:' + e.id, null), used = usedIt()[e.id];
-    var h = '';
-    if (opts.back) h += '<a class="back" href="' + opts.back + '">&larr; Back</a>';
-    h += '<p class="kicker"><span>' + (opts.label || (e.kind === 'phrase' ? 'Phrase of the day' : 'Word of the day')) + '</span>'
-      + (rec ? '<span class="day">No. ' + rec.no + (opts.isToday ? '' : ' &middot; ' + esc(prettyDate(rec.date))) + '</span>' : '') + '</p>';
+    var h = '<article class="entry"><p class="kicker">' + kicker(e, opts)
+      + (rec ? '<span class="day">No. ' + rec.no + (opts.isToday ? '' : ', ' + esc(prettyDate(rec.date))) + '</span>' : '') + '</p>';
     h += '<div class="headword"><h1' + (e.term.length > 16 ? ' class="long"' : '') + '>' + esc(e.term) + '</h1>'
       + '<button class="star" type="button" data-fav="' + e.id + '" aria-pressed="' + fav + '" aria-label="Save to favourites">' + ICON.star + '</button></div>';
-    h += '<div class="sound">' + playBtn(e.term, 'Hear ' + e.term) + '<span class="ipa">' + esc(e.ipa) + '</span>'
-      + (e.respell ? '<span class="respell" title="Say it like this; the capitals are stressed">' + esc(e.respell) + '</span>' : '')
-      + '<span class="pos">' + esc(e.pos) + '</span><span class="reg">' + esc(e.register) + '</span>' + freqFlair(e)
-      + (e.region && e.region !== 'both' ? '<span class="reg region">' + (e.region === 'uk' ? FLAG.uk + ' British' : FLAG.us + ' American') + '</span>' : '') + '</div>';
+    h += '<p class="sound"><span class="ipa">' + esc(e.ipa) + '</span>'
+      + (e.respell ? ' <span class="respell" title="Say it like this; the capitals are stressed">' + esc(e.respell) + '</span>' : '')
+      + playBtn(e.term, 'Hear ' + e.term) + '</p>';
     if (e.say_note) h += '<p class="say-note">' + esc(e.say_note) + '</p>';
+    h += '<div class="gram"><span><i class="pos">' + esc(e.pos) + '</i>, <span class="reg">' + esc(e.register) + '</span></span>' + freqFlair(e)
+      + (e.region && e.region !== 'both' ? '<span class="region">' + (e.region === 'uk' ? FLAG.uk + 'British' : FLAG.us + 'American') + '</span>' : '') + '</div>';
     h += '<p class="meaning">' + esc(e.meaning) + '</p>';
     if (e.hook) h += '<p class="hook">' + esc(e.hook) + '</p>';
     h += '<section class="sec"><h2>' + ICON.pen + 'In writing</h2><p class="ex"><q>' + markTerm(e.write, e.term) + '</q></p></section>';
@@ -207,7 +212,7 @@
     h += relatedHTML(e);
     if (e.etymology) h += '<section class="sec origin"><h2>Where it comes from</h2><p>' + esc(e.etymology) + '</p>'
       + (e.mnemonic ? '<p class="mnemonic"><span>Remember it</span>' + esc(e.mnemonic) + '</p>' : '') + '</section>';
-    h += '<section class="today-box"><h2 class="kicker"><span>' + ICON.target + 'Use it today</span></h2><p>' + esc(e.today) + '</p>'
+    h += '<section class="today-box"><h2>' + ICON.target + 'Use it today</h2><p>' + esc(e.today) + '</p>'
       + '<button class="used-btn' + (used ? ' on' : '') + '" type="button" data-used="' + e.id + '" aria-pressed="' + !!used + '">' + ICON.check
       + '<span>' + (used ? 'Used it ' + esc(prettyDate(used)) : 'I used it') + '</span></button></section>';
     h += '<section class="sec"><h2>This one was</h2><div class="rate" role="group" aria-label="Rate this entry">'
@@ -217,7 +222,7 @@
     h += '<div class="entry-acts"><button class="btn" type="button" data-share="' + e.id + '">' + ICON.share + 'Share</button>'
       + (S.profile ? '<button class="btn" type="button" data-skip="' + e.id + '"' + (opts.isToday ? ' data-today="1"' : '') + '>' + ICON.skip + 'Skip this word</button>' : '') + '</div>';
     if (!S.profile) h += '<p class="small muted nudge-test">Words are in default order. <a href="#/level">Take the 20-swipe test</a> to match them to your level.</p>';
-    return h;
+    return h + '</article>';
   }
 
   // related words, grouped by kind; a word that is also in Aptly links to its entry
@@ -230,10 +235,10 @@
     groups.forEach(function (g) {
       var ws = rel.filter(function (r) { return r.rel === g[0]; });
       if (!ws.length) return;
-      h += '<li><span class="rel-kind">' + g[1] + '</span>' + ws.map(function (r) {
+      h += '<li><span class="rel-kind">' + g[1] + '</span> <span>' + ws.map(function (r) {
         var id = byTerm[String(r.w).toLowerCase()];
-        return id && id !== e.id ? '<a href="#/w/' + encodeURIComponent(id) + '">' + esc(r.w) + '</a>' : '<span>' + esc(r.w) + '</span>';
-      }).join(', ') + '</li>';
+        return id && id !== e.id ? '<a href="#/w/' + encodeURIComponent(id) + '">' + esc(r.w) + '</a>' : esc(r.w);
+      }).join(', ') + '</span></li>';
     });
     return '<section class="sec related"><h2>Related</h2><ul>' + h + '</ul></section>';
   }
