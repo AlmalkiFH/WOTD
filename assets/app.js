@@ -881,8 +881,9 @@
     if (CARDS[key] || !document.createElement('canvas').toBlob) return Promise.resolve(CARDS[key] || null);
     var e = V(F(id)); if (!e.write) return Promise.resolve(null);
     var serif = '"EB Garamond", "EB Garamond Greek", Georgia, serif';
-    // the IPA is set upright only, from font files of its own
-    return (document.fonts ? Promise.all(['600 40px', 'italic 40px', '40px'].map(function (f) { return document.fonts.load(f + ' ' + serif, f === '40px' ? e.ipa + 'a' : 'a'); })).catch(function () {}) : Promise.resolve())
+    // the IPA comes from font files of its own, each asked for by name (Safari loads only the first match of a list)
+    return (document.fonts ? Promise.all([['600 40px "EB Garamond"', 'a'], ['italic 40px "EB Garamond"', 'a'], ['40px "EB Garamond"', 'a'], ['40px "EB Garamond"', e.ipa], ['40px "EB Garamond Greek"', e.ipa]]
+      .map(function (f) { return document.fonts.load(f[0], f[1]); })).catch(function () {}) : Promise.resolve())
       .then(function () {
         var W = 1080, H = 1350, M = 90, IN = W - 2 * M, INK = '#1E1A14', INK2 = '#4A4235', MUTED = '#675D4B', RED = '#8E2B1F', RULE = '#D8CEB6';
         var c = document.createElement('canvas'); c.width = W; c.height = H;

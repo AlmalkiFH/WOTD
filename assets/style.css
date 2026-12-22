@@ -45,6 +45,7 @@ mark { background: none; color: inherit; font-style: italic; font-weight: 600; }
 /* keyboard focus: a plain ink line around the control */
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 :where(a:focus-visible) { border-radius: 2px; }
+main:focus { outline: none; }        /* the view is focused by the script when the page changes */
 
 /* small controls answer to at least 44 x 44 px without looking bigger */
 .mark, .bell, .star, .play, .back, .btn, .link, .used-btn, .freq-chip, .wild a, .qopt { position: relative; }
@@ -106,7 +107,7 @@ mark { background: none; color: inherit; font-style: italic; font-weight: 600; }
 
 /* ---------- page ---------- */
 main {
-  max-width: 600px; margin: 0 auto; outline: none;
+  max-width: 600px; margin: 0 auto;
   padding: 18px max(var(--gut), env(safe-area-inset-right)) 0 max(var(--gut), env(safe-area-inset-left));
 }
 .page-title { font-weight: 600; font-size: 36px; line-height: 1.1; letter-spacing: -.01em; margin: 2px 0 6px; }
@@ -207,6 +208,7 @@ main {
 .wild a { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
 .wild svg { width: 20px; height: 20px; flex: none; }
 .pairs, .related ul { margin: 0; padding: 0; list-style: none; }
+.pairs li { padding-left: 18px; text-indent: -18px; }      /* a long one hangs, so you can see where the next begins */
 .vs { font-style: italic; }
 .related li { display: flex; gap: 12px; }
 .related .rel-kind { flex: none; width: 4.5em; color: var(--muted); font-style: italic; }
@@ -402,6 +404,7 @@ body.deck-open main { padding-bottom: 0; }
   main { max-width: none; width: calc(100vw - 2 * var(--side)); padding: 40px 0 40px calc(var(--margin) + var(--col)); }
   .page-title, .kicker { float: left; clear: left; width: var(--margin); margin-left: calc(-1 * (var(--margin) + var(--col))); }
   .kicker { flex-direction: column; gap: 2px; margin-top: 14px; }
+  .intro .kicker { margin-top: 2px; }
   .page-title { font-size: 34px; margin-top: 0; }
   .headword h1 { font-size: 60px; }
   .headword h1.long { font-size: 46px; }
@@ -412,6 +415,7 @@ body.deck-open main { padding-bottom: 0; }
   .sec > h2 { padding-top: 4px; }                  /* on the baseline of the text beside it */
   .sec::after, .set::after { content: ""; display: block; clear: both; }
   .pairs { columns: 2; column-gap: 24px; }
+  .pairs li { break-inside: avoid; }
   .toast { bottom: 28px; }
   .deck { max-width: 480px; height: min(700px, calc(100dvh - var(--top) - 64px)); }
 }
