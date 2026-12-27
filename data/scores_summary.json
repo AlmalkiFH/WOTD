@@ -1,6 +1,6 @@
 {
- "senses_in": 73394,
- "scored": 55114,
+ "senses_in": 73396,
+ "scored": 55116,
  "difficulty": {
   "lemmas": 42807,
   "with_prevalence": 36546,
@@ -32,11 +32,11 @@
  "tracks": {
   "everyday": {
    "name": "Everyday",
-   "pool": 22044,
-   "approved": 368,
+   "pool": 22047,
+   "approved": 378,
    "sensitive": 2835,
    "years_until_repeat_at_pool": 60.4,
-   "approved_days": 368
+   "approved_days": 378
   },
   "rare": {
    "name": "Rare and lovely",
